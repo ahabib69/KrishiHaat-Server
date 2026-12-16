@@ -2,6 +2,7 @@ import { Server } from 'http';
 import mongoose from 'mongoose';
 import app from './app';
 import config from './config';
+import { authMongoClient } from './config/auth';
 import connectDB from './config/db';
 
 let server: Server;
@@ -19,13 +20,14 @@ const startServer = async () => {
   }
 };
 
-// Close the HTTP server and the database connection before the process exits
+// Close the HTTP server and the database connections before the process exits
 const shutdown = async (reason: string) => {
   console.log(`${reason}. Shutting down...`);
   if (server) {
     server.close();
   }
   await mongoose.disconnect();
+  await authMongoClient.close();
   process.exit(reason === 'SIGTERM' || reason === 'SIGINT' ? 0 : 1);
 };
 

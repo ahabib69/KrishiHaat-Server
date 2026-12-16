@@ -3,14 +3,34 @@ import path from 'path';
 
 dotenv.config({ path: path.join(process.cwd(), '.env'), quiet: true });
 
+// The server cannot work without these, so stop early with a clear message
+const requiredVariables = ['MONGODB_URI', 'BETTER_AUTH_SECRET', 'JWT_SECRET'];
+const missingVariables = requiredVariables.filter((name) => !process.env[name]);
+
+if (missingVariables.length > 0) {
+  throw new Error(`Missing environment variables: ${missingVariables.join(', ')}. Add them to the server .env file.`);
+}
+
 const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 5000,
-  mongodbUri: process.env.MONGODB_URI || '',
-  // CLIENT_URL can hold several origins separated by commas (e.g. localhost + the deployed site)
+  mongodbUri: process.env.MONGODB_URI as string,
+  // CLIENT_URL can hold several origins separated by commas (e.g. localhost + the deployed site).
+  // The first one is the main frontend URL.
   clientUrls: (process.env.CLIENT_URL || 'http://localhost:3000')
     .split(',')
     .map((url) => url.trim()),
+
+  betterAuthSecret: process.env.BETTER_AUTH_SECRET as string,
+  jwtSecret: process.env.JWT_SECRET as string,
+  // Short-lived on purpose: the client asks for a new token with its session cookie when this one expires
+  jwtExpiresIn: '15m' as const,
+
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+
+  // Only for previews that show the site inside an iframe on another domain
+  crossSiteCookies: process.env.AUTH_CROSS_SITE_COOKIES === 'true',
 };
 
 export default config;
