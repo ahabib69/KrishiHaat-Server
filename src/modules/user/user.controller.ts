@@ -32,7 +32,25 @@ const getMe = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: 200, message: 'Profile retrieved', data: user });
 });
 
+const getAllUsers = catchAsync(async (_req, res) => {
+  const users = await UserService.getAllUsers();
+
+  sendResponse(res, { statusCode: 200, message: 'Users retrieved', data: users });
+});
+
+const setOperatorVerification = catchAsync(async (req, res) => {
+  const user = await UserService.setOperatorVerification(req.params.id as string, req.body.isVerified);
+
+  sendResponse(res, {
+    statusCode: 200,
+    message: user.isVerified ? 'Operator verified' : 'Operator verification removed',
+    data: user,
+  });
+});
+
 export const UserController = {
   getToken,
   getMe,
+  getAllUsers,
+  setOperatorVerification,
 };

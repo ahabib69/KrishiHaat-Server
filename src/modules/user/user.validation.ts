@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { DISTRICTS } from '../../constants/districts';
+import { phoneSchema } from '../../utils/commonValidation';
 import { REGISTER_ROLES } from './user.interface';
-
-const phoneSchema = z.string().regex(/^01[3-9]\d{8}$/, 'Enter a valid 11-digit phone number (01XXXXXXXXX)');
 
 // Checked by BetterAuth's "before" hook for POST /api/auth/sign-up/email
 export const registerValidationSchema = z
@@ -34,4 +33,9 @@ export const profileValidationSchema = z.strictObject({
   district: z.union([z.enum(DISTRICTS, 'Select a valid district'), z.literal('')]).optional(),
   address: z.string().trim().max(200, 'Address is too long').optional(),
   farmName: z.string().trim().max(100, 'Farm name is too long').optional(),
+});
+
+// Body of PATCH /api/admin/users/:id/verify
+export const verifyOperatorValidationSchema = z.object({
+  isVerified: z.boolean('isVerified must be true or false'),
 });

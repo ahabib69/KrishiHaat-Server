@@ -5,7 +5,7 @@ import { CropRoutes } from '../modules/crop/crop.route';
 import { OrderRoutes } from '../modules/order/order.route';
 import { PaymentRoutes } from '../modules/payment/payment.route';
 import { StatsRoutes } from '../modules/stats/stats.route';
-import { UserRoutes } from '../modules/user/user.route';
+import { AdminUserRoutes, UserRoutes } from '../modules/user/user.route';
 
 const router = Router();
 
@@ -17,7 +17,8 @@ const moduleRoutes = [
   { path: '/payments', route: PaymentRoutes },
   { path: '/ai', route: AiRoutes },
   { path: '/users', route: UserRoutes },
-  // Admin-only part of the batch module
+  // Admin-only parts of the user and batch modules
+  { path: '/admin/users', route: AdminUserRoutes },
   { path: '/admin/batches', route: AdminBatchRoutes },
   { path: '/stats', route: StatsRoutes },
 ];
