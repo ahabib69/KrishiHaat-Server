@@ -47,6 +47,14 @@ const config = {
     // false = sandbox (test money), true = real payments
     isLive: process.env.SSLC_IS_LIVE === 'true',
   },
+
+  // Google Gemini, used by the Harvest Assistant. Optional at start-up like SSLCommerz:
+  // without a key the assistant answers "not available" and the rest of the API still works.
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || '',
+    // "gemini-flash-latest" always points to Google's current Flash model
+    model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+  },
 };
 
 export default config;
