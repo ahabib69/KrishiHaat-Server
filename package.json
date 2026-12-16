@@ -10,6 +10,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "db:local": "tsx scripts/local-db.ts",
+    "seed": "tsx scripts/seed.ts",
     "test": "vitest run"
   },
   "engines": {
