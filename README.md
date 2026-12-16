@@ -309,7 +309,7 @@ The seeded orders and payments are demo records (transaction IDs start with `SEE
 npm test          # vitest + supertest against an in-memory MongoDB (no real database needed)
 ```
 
-396 tests in 14 files:
+397 tests in 14 files:
 
 | File | Covers |
 | --- | --- |

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/app';
@@ -650,6 +651,24 @@ describe('POST /api/ai/chat - no made-up batch information', () => {
 
     expect(lastGeminiRequest().rawBody).not.toContain('secret question');
     expect(lastGeminiRequest().body.contents).toHaveLength(1);
+  });
+
+  it('saves nothing in MongoDB for a chat, so there is no sixth collection', async () => {
+    const count = async (name: string) => mongoose.connection.collection(name).countDocuments();
+    const names = ['users', 'crops', 'batches', 'orders', 'payments'];
+    const before = await Promise.all(names.map(count));
+
+    const history = [
+      { role: 'user', text: 'Hello' },
+      { role: 'model', text: 'Hello! How can I help?' },
+    ];
+    await ask({ message: 'Which batches are open?', history });
+
+    const collections = await mongoose.connection.db!.listCollections().toArray();
+    const allowed = [...names, 'session', 'account', 'verification'];
+
+    expect(collections.map((collection) => collection.name).filter((name) => !allowed.includes(name))).toEqual([]);
+    expect(await Promise.all(names.map(count))).toEqual(before);
   });
 });
 
