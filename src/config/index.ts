@@ -35,6 +35,18 @@ const config = {
   // How many reverse proxies (hosting load balancer, Next.js proxy) sit in front of this server.
   // Express needs it to find the visitor's real IP, which the login rate limit is based on.
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS) || 0,
+
+  // Public address of this server. SSLCommerz sends the buyer back to it after a payment.
+  serverUrl: (process.env.SERVER_URL || 'http://localhost:5000').replace(/\/$/, ''),
+
+  // SSLCommerz store. Optional at start-up, so the rest of the API works without it,
+  // but a payment cannot be started until both values are set.
+  sslc: {
+    storeId: process.env.SSLC_STORE_ID || '',
+    storePasswd: process.env.SSLC_STORE_PASSWD || '',
+    // false = sandbox (test money), true = real payments
+    isLive: process.env.SSLC_IS_LIVE === 'true',
+  },
 };
 
 export default config;
