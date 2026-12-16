@@ -20,7 +20,8 @@ const moduleRoutes = [
   // Admin-only parts of the user and batch modules
   { path: '/admin/users', route: AdminUserRoutes },
   { path: '/admin/batches', route: AdminBatchRoutes },
-  { path: '/stats', route: StatsRoutes },
+  // /operator/stats and /admin/stats
+  { path: '/', route: StatsRoutes },
 ];
 
 moduleRoutes.forEach(({ path, route }) => router.use(path, route));
