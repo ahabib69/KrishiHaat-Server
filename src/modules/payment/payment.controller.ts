@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import config from '../../config';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { TAuthUser } from '../user/user.interface';
 import { PaymentService } from './payment.service';
 
 // ---------- Callbacks from SSLCommerz ----------
@@ -50,9 +51,27 @@ const paymentIpn = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: 200, message: 'Notification received' });
 });
 
+// ---------- Payment history ----------
+
+const getMyPayments = catchAsync(async (req, res) => {
+  // Only the payments of the token owner
+  const { email } = req.user as TAuthUser;
+  const payments = await PaymentService.getMyPayments(email);
+
+  sendResponse(res, { statusCode: 200, message: 'Your payments retrieved', data: payments });
+});
+
+const getAllPayments = catchAsync(async (_req, res) => {
+  const payments = await PaymentService.getAllPayments();
+
+  sendResponse(res, { statusCode: 200, message: 'All payments retrieved', data: payments });
+});
+
 export const PaymentController = {
   paymentSuccess,
   paymentFail,
   paymentCancel,
   paymentIpn,
+  getMyPayments,
+  getAllPayments,
 };

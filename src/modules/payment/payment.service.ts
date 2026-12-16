@@ -143,8 +143,20 @@ const failPayment = (tranId: string) => closeUnpaidOrder(tranId, 'FAILED');
 
 const cancelPayment = (tranId: string) => closeUnpaidOrder(tranId, 'CANCELLED');
 
+// ---------- Payment history ----------
+
+const getMyPayments = async (buyerEmail: string) => {
+  return Payment.find({ buyerEmail }).sort({ createdAt: -1 });
+};
+
+const getAllPayments = async () => {
+  return Payment.find().sort({ createdAt: -1 });
+};
+
 export const PaymentService = {
   confirmPayment,
   failPayment,
   cancelPayment,
+  getMyPayments,
+  getAllPayments,
 };

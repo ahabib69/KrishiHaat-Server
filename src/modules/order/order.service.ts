@@ -73,7 +73,19 @@ const getMyOrders = async (buyerEmail: string) => {
   return Order.find({ buyerEmail }).sort({ createdAt: -1 });
 };
 
+// The buyer's email is part of the search, so a tranId of someone else's order finds nothing
+const getMyOrderByTranId = async (buyerEmail: string, tranId: string) => {
+  const order = await Order.findOne({ tranId, buyerEmail });
+
+  if (!order) {
+    throw new AppError(404, 'Order not found');
+  }
+
+  return order;
+};
+
 export const OrderService = {
   createOrder,
   getMyOrders,
+  getMyOrderByTranId,
 };

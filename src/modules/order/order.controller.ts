@@ -17,7 +17,16 @@ const getMyOrders = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: 200, message: 'Your orders retrieved', data: orders });
 });
 
+// Used by the payment result pages: they show what is saved here, not what the address bar says
+const getMyOrderByTranId = catchAsync(async (req, res) => {
+  const { email } = req.user as TAuthUser;
+  const order = await OrderService.getMyOrderByTranId(email, req.params.tranId as string);
+
+  sendResponse(res, { statusCode: 200, message: 'Order retrieved', data: order });
+});
+
 export const OrderController = {
   createOrder,
   getMyOrders,
+  getMyOrderByTranId,
 };

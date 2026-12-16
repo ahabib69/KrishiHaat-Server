@@ -3,7 +3,7 @@ import { AiRoutes } from '../modules/ai/ai.route';
 import { AdminBatchRoutes, BatchRoutes } from '../modules/batch/batch.route';
 import { CropRoutes } from '../modules/crop/crop.route';
 import { OrderRoutes } from '../modules/order/order.route';
-import { PaymentRoutes } from '../modules/payment/payment.route';
+import { AdminPaymentRoutes, PaymentRoutes } from '../modules/payment/payment.route';
 import { StatsRoutes } from '../modules/stats/stats.route';
 import { AdminUserRoutes, UserRoutes } from '../modules/user/user.route';
 
@@ -17,9 +17,10 @@ const moduleRoutes = [
   { path: '/payments', route: PaymentRoutes },
   { path: '/ai', route: AiRoutes },
   { path: '/users', route: UserRoutes },
-  // Admin-only parts of the user and batch modules
+  // Admin-only parts of the user, batch and payment modules
   { path: '/admin/users', route: AdminUserRoutes },
   { path: '/admin/batches', route: AdminBatchRoutes },
+  { path: '/admin/payments', route: AdminPaymentRoutes },
   // /operator/stats and /admin/stats
   { path: '/', route: StatsRoutes },
 ];
