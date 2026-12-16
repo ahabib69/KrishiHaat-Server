@@ -1,0 +1,79 @@
+import { randomBytes } from 'crypto';
+import AppError from '../../utils/AppError';
+import { Batch } from '../batch/batch.model';
+import { TAuthUser } from '../user/user.interface';
+import { Order } from './order.model';
+import { TCreateOrderPayload } from './order.validation';
+
+// Our own ID for the payment, for example KH-1767225600000-9F3A1C2B.
+// The orders collection has a unique index on tranId.
+const createTranId = () => {
+  return `KH-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`;
+};
+
+const createOrder = async (buyer: TAuthUser, payload: TCreateOrderPayload) => {
+  const batch = await Batch.findById(payload.batchId);
+
+  if (!batch) {
+    throw new AppError(404, 'Batch not found');
+  }
+
+  if (batch.status !== 'open') {
+    throw new AppError(400, 'This batch is no longer open for orders');
+  }
+
+  if (batch.harvestDate.getTime() < Date.now()) {
+    throw new AppError(400, 'The harvest date of this batch has passed. Ordering is closed.');
+  }
+
+  if (batch.availableKg === 0) {
+    throw new AppError(400, 'This batch is sold out');
+  }
+
+  if (payload.quantityKg < batch.minOrderKg) {
+    throw new AppError(400, `The minimum order for this batch is ${batch.minOrderKg} kg`);
+  }
+
+  if (payload.quantityKg > batch.availableKg) {
+    throw new AppError(400, `Only ${batch.availableKg} kg is left in this batch`);
+  }
+
+  // The total is always calculated here from the price saved in the database.
+  // Any total, price or delivery charge sent by the browser is ignored.
+  const totalAmount = payload.quantityKg * batch.pricePerKg + batch.deliveryCharge;
+
+  // availableKg is NOT changed here. The stock goes down only after the payment
+  // is validated (payment module), so an unpaid order never holds stock.
+  return Order.create({
+    batchId: batch._id,
+    // Snapshot of the batch, so the order history stays the same if the batch is edited later
+    batchTitle: batch.title,
+    cropName: batch.cropName,
+    image: batch.image,
+    harvestDate: batch.harvestDate,
+    operatorEmail: batch.operatorEmail,
+    farmName: batch.farmName,
+    // The buyer is the logged-in user from the verified token
+    buyerName: buyer.name,
+    buyerEmail: buyer.email,
+    buyerPhone: payload.buyerPhone,
+    deliveryAddress: payload.deliveryAddress,
+    deliveryDistrict: payload.deliveryDistrict,
+    quantityKg: payload.quantityKg,
+    pricePerKg: batch.pricePerKg,
+    deliveryCharge: batch.deliveryCharge,
+    totalAmount,
+    status: 'pending',
+    paymentStatus: 'unpaid',
+    tranId: createTranId(),
+  });
+};
+
+const getMyOrders = async (buyerEmail: string) => {
+  return Order.find({ buyerEmail }).sort({ createdAt: -1 });
+};
+
+export const OrderService = {
+  createOrder,
+  getMyOrders,
+};
