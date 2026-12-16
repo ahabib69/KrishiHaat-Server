@@ -838,6 +838,28 @@ describe('POST /api/ai/chat - when Gemini cannot answer', () => {
     expect(response.body.data.reply).toBe('Mango season is May to July.');
   });
 
+  it('takes Markdown symbols out of the answer and still finds the batch it names', async () => {
+    await saveBatch();
+    fakeGemini.answer = [
+      '## Open now',
+      '* **Himsagar Mango - June Harvest** costs 110 taka per kg.',
+      '  * Minimum order: 10 kg',
+      'A 2 * 5 kg order is **10 kg**.',
+    ].join('\n');
+
+    const response = await ask({ message: 'What mango can I pre-order?' });
+
+    expect(response.body.data.reply).toBe(
+      [
+        'Open now',
+        '- Himsagar Mango - June Harvest costs 110 taka per kg.',
+        '  - Minimum order: 10 kg',
+        'A 2 * 5 kg order is 10 kg.',
+      ].join('\n'),
+    );
+    expect(response.body.data.batches).toHaveLength(1);
+  });
+
   it('never puts the API key in a response or in the server log, whatever goes wrong', async () => {
     const problems: (() => Response)[] = [
       invalidKeyError,

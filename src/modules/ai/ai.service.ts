@@ -19,6 +19,15 @@ const formatDate = (date: Date) => {
 // Putting each on a single line stops a text from looking like a second row of data.
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+// Gemini sometimes writes Markdown even when it is told not to. The chat page shows plain text,
+// so the symbols are taken out here: **bold**, # headings and "* " list marks.
+const toPlainText = (answer: string) => {
+  return answer
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^(\s*)\*\s+/gm, '$1- ');
+};
+
 // The batches a buyer can pre-order at this moment: open, and the harvest date is still ahead.
 // This is the same rule the order API uses.
 const getOpenBatches = async () => {
@@ -113,12 +122,13 @@ const chat = async (payload: TChatPayload) => {
   // The batches the answer talks about go back as real records from MongoDB, so the chat page
   // can show their price, stock and harvest date from the database next to the AI's text.
   // A batch the AI made up is not in MongoDB, so it can never appear here.
-  const answerText = answer.toLowerCase();
+  const reply = toPlainText(answer);
+  const replyText = reply.toLowerCase();
   const mentionedBatches = batches
-    .filter((batch) => answerText.includes(oneLine(batch.title).toLowerCase()))
+    .filter((batch) => replyText.includes(oneLine(batch.title).toLowerCase()))
     .slice(0, MAX_BATCHES_IN_REPLY);
 
-  return { reply: answer, batches: mentionedBatches };
+  return { reply, batches: mentionedBatches };
 };
 
 export const AiService = {
