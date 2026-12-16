@@ -59,3 +59,16 @@ Health check: `GET /api/health`
 | `verifyAdmin` | role is `admin` | 403 |
 
 The role is always read from the database, never from the request or from the token.
+
+Login attempts are rate limited per IP by BetterAuth in production (3 sign-in or sign-up attempts per 10 seconds).
+Set `TRUST_PROXY_HOPS` to the number of reverse proxies in front of the server so the limit counts
+real visitors and not the proxy. Keep it `0` for local development.
+
+## Tests
+
+```bash
+npm test          # vitest + supertest against an in-memory MongoDB (no real database needed)
+```
+
+The tests cover the five schemas (required fields, defaults, enums, unique indexes), registration and login,
+the JWT endpoint and the 401/403 behaviour of every middleware.
