@@ -6,7 +6,7 @@ Express + MongoDB API for **KrishiHaat**, a farm-to-home harvest pre-order platf
 
 ## Tech
 
-Node.js, Express 5, TypeScript, MongoDB, Mongoose, Zod, BetterAuth, JSON Web Token.
+Node.js, Express 5, TypeScript, MongoDB, Mongoose, Zod, BetterAuth, JSON Web Token, SSLCommerz (sandbox, BDT).
 
 ## Run locally
 
@@ -15,6 +15,9 @@ npm install
 cp .env.example .env         # fill in MONGODB_URI, BETTER_AUTH_SECRET and JWT_SECRET (required)
 npm run dev                  # http://localhost:5000
 ```
+
+Ordering also needs `SSLC_STORE_ID` and `SSLC_STORE_PASSWD` (see [Payments](#payments-sslcommerz)).
+Everything else works without them.
 
 No MongoDB Atlas cluster yet? `npm run db:local` starts a local MongoDB on port 27017
 (use `MONGODB_URI=mongodb://127.0.0.1:27017/krishihaat?replicaSet=rs0`).
@@ -35,7 +38,8 @@ src/
                     globalErrorHandler, notFound, validateRequest
   utils/            AppError, catchAsync, sendResponse, shared Zod pieces, escapeRegex
 scripts/            local-db helper and the seed script (seed.ts, seedData.ts, seedDatabase.ts)
-tests/              vitest + supertest tests (run on a temporary in-memory MongoDB)
+tests/              vitest + supertest tests (run on a temporary in-memory MongoDB,
+                    SSLCommerz is replaced by tests/fakeSslcommerz.ts)
 ```
 
 Health check: `GET /api/health`
@@ -99,8 +103,79 @@ The system only records that a refund is waiting. It does not send money back.
 
 | Method | Path | Access | Notes |
 | --- | --- | --- | --- |
-| POST | `/api/orders` | logged in | Body: `batchId`, `quantityKg`, `buyerPhone`, `deliveryAddress`, `deliveryDistrict`. The batch must be open and not yet harvested, and the quantity a whole number between `minOrderKg` and `availableKg`. The server calculates `totalAmount = quantityKg * pricePerKg + deliveryCharge` and ignores any total from the client. The order is saved as `pending` / `unpaid`. Stock is not changed here. |
+| POST | `/api/orders` | logged in | Starts a payment. Body: `batchId`, `quantityKg`, `buyerPhone`, `deliveryAddress`, `deliveryDistrict`. The batch must be open and not yet harvested, and the quantity a whole number between `minOrderKg` and `availableKg`. The server calculates `totalAmount = quantityKg * pricePerKg + deliveryCharge` and ignores any total from the client. The order is saved as `pending` / `unpaid` with a new unique `tranId`, then an SSLCommerz payment session is opened for that total. Returns `data: { order, gatewayUrl }`, and the frontend sends the buyer to `gatewayUrl`. Stock is not changed here. |
 | GET | `/api/orders/my` | logged in | Orders of the logged-in buyer, newest first. |
+| GET | `/api/orders/my/:tranId` | logged in | One order of the logged-in buyer by transaction ID. 404 for an order of anybody else. Used by the payment result pages. |
+
+### Payments (SSLCommerz)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/api/payments/success` | SSLCommerz | The buyer's browser arrives here after paying. The payment is checked with SSLCommerz before anything changes. Redirects to `<CLIENT_URL>/payment/success?tranId=...`, or to `/payment/fail` when the payment could not be verified. |
+| POST | `/api/payments/fail` | SSLCommerz | A still unpaid order becomes `failed`, a `FAILED` payment record is saved. Redirects to `/payment/fail`. |
+| POST | `/api/payments/cancel` | SSLCommerz | A still unpaid order becomes `cancelled`, a `CANCELLED` payment record is saved. Redirects to `/payment/cancel`. |
+| POST | `/api/payments/ipn` | SSLCommerz | The same success report, sent from the SSLCommerz server to ours. Confirms the order even if the buyer closed the browser. Answers 200 JSON, no redirect. |
+| GET | `/api/payments/my` | logged in | Payment records of the logged-in buyer, newest first. |
+| GET | `/api/admin/payments` | admin | Every payment record, newest first. |
+
+**How a payment works**
+
+1. `POST /api/orders` checks the batch and the quantity, calculates the total, saves the order as `pending` / `unpaid`
+   and asks SSLCommerz for a payment page (`GatewayPageURL`). The buyer pays there, on the SSLCommerz site.
+2. SSLCommerz sends the buyer back to `/api/payments/success` with a `tran_id` and a `val_id`.
+   Nothing in that request is trusted. The server asks the SSLCommerz validation API about the `val_id` and
+   continues only when the answer says `VALID` (or `VALIDATED`), has the same `tran_id`, the currency is `BDT`
+   and the amount equals the order total saved in step 1.
+3. A `VALID` record is saved in `payments`. `payments.tranId` has a unique index, so when the same callback arrives
+   twice (browser + IPN, a reload, a double click) only the first one gets past this step. This makes the callbacks idempotent.
+4. The stock is reduced with one atomic query:
+   `Batch.findOneAndUpdate({ _id, status: 'open', availableKg: { $gte: quantityKg } }, { $inc: { availableKg: -quantityKg } })`.
+   MongoDB checks and reduces the stock in a single step, so two buyers paying at the same moment can never both get the last kg.
+5. If the query returned the batch, the order becomes `confirmed` / `paid`.
+   If it returned `null` (sold out in the meantime, or the batch is no longer open) the order becomes
+   `cancelled` / `refund_pending`. The money was received, so the payment record stays `VALID`.
+   The system only records that a refund is waiting. It does not send money back.
+
+**Rules worth knowing**
+
+- The fail and cancel callbacks cannot be checked with SSLCommerz, so they are only allowed to close an order that is
+  still `pending` / `unpaid`. They can never touch a paid order. A verified success that arrives after a fail or cancel
+  still confirms the order and replaces the `FAILED` / `CANCELLED` record.
+- The result pages (`/payment/success` and the others) read the order from `GET /api/orders/my/:tranId`.
+  Opening `/payment/success?tranId=...` by hand therefore shows the real state, not a fake success.
+- One order has one `tranId` and one payment page. A buyer who leaves the payment page places a new order.
+- When SSLCommerz cannot be reached or refuses the session, the buyer gets a 502 and the order is saved as `failed`.
+  When the store ID or password is missing, `POST /api/orders` answers 503 and saves nothing.
+- The store ID and password are only ever sent to SSLCommerz. They are not in any response or log line.
+- The callback URLs are built from `SERVER_URL`. With `NODE_ENV=production` the server refuses to start a payment
+  when `SERVER_URL` is still a localhost address, because SSLCommerz could never call it back.
+- The buyer is sent back to the **first** address in `CLIENT_URL`, so the real frontend must be first in that list.
+- No MongoDB transaction is used. If the server stops exactly between step 3 and step 5, a `VALID` payment exists for an
+  order that is still `unpaid`. It is visible in the admin payment list and has to be fixed by hand.
+
+**Set up the sandbox**
+
+1. Create a free sandbox store at <https://developer.sslcommerz.com/registration/>. The store ID and password arrive by email.
+2. Put them in `.env`:
+
+   ```
+   SSLC_STORE_ID=your_store_id
+   SSLC_STORE_PASSWD=your_store_password
+   SSLC_IS_LIVE=false
+   SERVER_URL=http://localhost:5000
+   ```
+
+3. Restart the server, log in as a buyer, order from an open batch and pay with one of the sandbox test cards
+   or the test mobile banking option shown on the SSLCommerz page.
+
+On a local machine the success, fail and cancel pages work, because the buyer's own browser carries them to `localhost`.
+The IPN call comes from the SSLCommerz server, so it only arrives when `SERVER_URL` is a public address (the deployed server).
+
+> **Not verified yet:** no real sandbox payment has been made. There are no sandbox credentials in this project yet,
+> and the environment the project was built in cannot reach `sandbox.sslcommerz.com`.
+> The whole flow is covered by automated tests against a stand-in for SSLCommerz (`tests/fakeSslcommerz.ts`)
+> that follows the documented request and response fields. One real sandbox payment for each result
+> (success, fail, cancel) still has to be made before this part counts as finished.
 
 ### Admin and statistics
 
@@ -115,7 +190,7 @@ The system only records that a refund is waiting. It does not send money back.
 The statistics are calculated by MongoDB aggregation pipelines (`$match`, `$group`, `$sum`) in `modules/stats/stats.service.ts`.
 Revenue and kg sold count only orders with `paymentStatus: paid`.
 
-Payment routes (SSLCommerz) and AI routes (Gemini) are added in the next phases.
+AI routes (Gemini) are added in the next phase.
 
 ## Seed data
 
@@ -148,7 +223,7 @@ The seeded orders and payments are demo records (transaction IDs start with `SEE
 npm test          # vitest + supertest against an in-memory MongoDB (no real database needed)
 ```
 
-238 tests in 10 files:
+314 tests in 13 files:
 
 | File | Covers |
 | --- | --- |
@@ -159,6 +234,9 @@ npm test          # vitest + supertest against an in-memory MongoDB (no real dat
 | `batch.test.ts` | who can create, validation, ownership, edit and delete rules, all 16 status changes, cancellation and `refund_pending` |
 | `batch-listing.test.ts` | search, category and district filters, three sorts, exactly 9 per page |
 | `order.test.ts` | quantity rules, server-side total, fake totals ignored, stock unchanged, my orders |
+| `payment-init.test.ts` | what is sent to SSLCommerz (total, BDT, callback URLs), unique `tranId`, missing credentials, localhost in production, gateway refusal, and one full journey each for success, fail and cancel |
+| `payment-callback.test.ts` | verified success, callbacks that must change nothing (made-up `val_id`, lower amount, wrong currency, the payment of another order, SSLCommerz unreachable), repeated and simultaneous callbacks, twelve buyers paying for the last 100 kg at once, `refund_pending`, fail, cancel, IPN |
+| `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId` |
 | `admin.test.ts` | user list, operator verification, admin batch list, access rules |
 | `stats.test.ts` | operator and admin numbers checked against hand-calculated values |
 | `seed.test.ts` | seed creates the expected data, a second run changes nothing |
