@@ -7,8 +7,9 @@ import AppError from '../../utils/AppError';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-// Stop waiting for Gemini after 30 seconds instead of keeping the user's request open
-const GEMINI_TIMEOUT_MS = 30000;
+// Stop waiting for Gemini after 20 seconds instead of keeping the user's request open.
+// The Next.js proxy in front of this server gives up after 30 seconds, so our own friendly error must come first.
+const GEMINI_TIMEOUT_MS = 20000;
 
 const NOT_AVAILABLE = 'The Harvest Assistant is not available right now. Please try again later.';
 const TOO_MANY_QUESTIONS =
