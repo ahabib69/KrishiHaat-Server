@@ -107,11 +107,16 @@ describe('registration', () => {
     expect(user).not.toHaveProperty('password');
   });
 
-  it('creates only the users collection plus BetterAuth session and account collections', async () => {
+  it('uses only the five application collections and BetterAuth\'s own collections', async () => {
     const collections = await mongoose.connection.db!.listCollections().toArray();
-    const names = collections.map((collection) => collection.name).sort();
+    const names = collections.map((collection) => collection.name);
 
-    expect(names).toEqual(['account', 'session', 'users']);
+    // Mongoose creates the (still empty) crops, batches, orders and payments collections
+    // when it builds their indexes, so they may or may not exist at this moment
+    const allowed = ['users', 'crops', 'batches', 'orders', 'payments', 'session', 'account', 'verification'];
+
+    expect(names).toEqual(expect.arrayContaining(['account', 'session', 'users']));
+    expect(names.filter((name) => !allowed.includes(name))).toEqual([]);
   });
 });
 

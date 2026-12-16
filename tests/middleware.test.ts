@@ -6,7 +6,17 @@ import config from '../src/config';
 import { verifyAdmin, verifyOperator, verifyToken, verifyUser } from '../src/middlewares/auth';
 import globalErrorHandler from '../src/middlewares/globalErrorHandler';
 import { User } from '../src/modules/user/user.model';
-import { closeTestDB, connectTestDB, getAccessToken, login, register, validBuyer, validOperator } from './helpers';
+import {
+  adminAccount,
+  bearer,
+  closeTestDB,
+  connectTestDB,
+  getAccessToken,
+  login,
+  register,
+  validBuyer,
+  validOperator,
+} from './helpers';
 
 // A tiny app with one route per middleware. The real feature routes arrive in Phase 3,
 // but the middlewares they will use are tested here on their own.
@@ -22,13 +32,9 @@ testApp.post('/operator-only', verifyToken, verifyOperator, ok);
 testApp.get('/admin-only', verifyToken, verifyAdmin, ok);
 testApp.use(globalErrorHandler);
 
-const adminAccount = { ...validBuyer, name: 'Site Admin', email: 'admin@example.com' };
-
 let userToken = '';
 let operatorToken = '';
 let adminToken = '';
-
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 beforeAll(async () => {
   await connectTestDB();
