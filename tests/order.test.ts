@@ -1,9 +1,10 @@
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import app from '../src/app';
 import { Batch } from '../src/modules/batch/batch.model';
 import { Crop } from '../src/modules/crop/crop.model';
 import { Order } from '../src/modules/order/order.model';
+import { startFakeGateway } from './fakeSslcommerz';
 import {
   batchPayload,
   bearer,
@@ -50,6 +51,9 @@ const createBatch = async (changes: Record<string, unknown> = {}) => {
 beforeAll(async () => {
   await connectTestDB();
   await Order.init();
+  // Placing an order also opens a payment page. The fake gateway answers instead of SSLCommerz
+  // (the payment itself is tested in the payment-*.test.ts files).
+  startFakeGateway();
 
   operatorToken = await createAccount(validOperator, { isVerified: true });
   rahimToken = await createAccount(validBuyer);
@@ -61,6 +65,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllGlobals();
   await closeTestDB();
 });
 
@@ -76,7 +81,7 @@ describe('POST /api/orders', () => {
     const response = await placeOrder(rahimToken);
 
     expect(response.status).toBe(201);
-    expect(response.body.data).toMatchObject({
+    expect(response.body.data.order).toMatchObject({
       quantityKg: 20,
       pricePerKg: 110,
       deliveryCharge: 150,
@@ -84,14 +89,14 @@ describe('POST /api/orders', () => {
       status: 'pending',
       paymentStatus: 'unpaid',
     });
-    expect(response.body.data.tranId).toMatch(/^KH-\d+-[0-9A-F]{8}$/);
+    expect(response.body.data.order.tranId).toMatch(/^KH-\d+-[0-9A-F]{8}$/);
   });
 
   it('saves a snapshot of the batch and the buyer from the token', async () => {
     const response = await placeOrder(rahimToken);
     const batch = await Batch.findById(batchId).orFail();
 
-    expect(response.body.data).toMatchObject({
+    expect(response.body.data.order).toMatchObject({
       batchId,
       batchTitle: batch.title,
       cropName: 'Himsagar Mango',
@@ -116,7 +121,7 @@ describe('POST /api/orders', () => {
       paymentStatus: 'paid',
       tranId: 'MY-OWN-ID',
     });
-    const saved = await Order.findById(response.body.data._id).orFail();
+    const saved = await Order.findById(response.body.data.order._id).orFail();
 
     expect(response.status).toBe(201);
     expect(saved).toMatchObject({
@@ -147,7 +152,7 @@ describe('POST /api/orders', () => {
     const first = await placeOrder(rahimToken);
     const second = await placeOrder(rahimToken);
 
-    expect(first.body.data.tranId).not.toBe(second.body.data.tranId);
+    expect(first.body.data.order.tranId).not.toBe(second.body.data.order.tranId);
   });
 
   it('accepts the exact minimum and the exact available quantity', async () => {
@@ -156,7 +161,7 @@ describe('POST /api/orders', () => {
 
     expect(minimum.status).toBe(201);
     expect(everything.status).toBe(201);
-    expect(everything.body.data.totalAmount).toBe(11150);
+    expect(everything.body.data.order.totalAmount).toBe(11150);
   });
 });
 

@@ -4,9 +4,10 @@ import { TAuthUser } from '../user/user.interface';
 import { OrderService } from './order.service';
 
 const createOrder = catchAsync(async (req, res) => {
-  const order = await OrderService.createOrder(req.user as TAuthUser, req.body);
+  // data = { order, gatewayUrl }. The frontend sends the buyer to gatewayUrl (the SSLCommerz page) to pay.
+  const result = await OrderService.createOrder(req.user as TAuthUser, req.body);
 
-  sendResponse(res, { statusCode: 201, message: 'Order created. Complete the payment to confirm it.', data: order });
+  sendResponse(res, { statusCode: 201, message: 'Order created. Continue to the payment page.', data: result });
 });
 
 const getMyOrders = catchAsync(async (req, res) => {

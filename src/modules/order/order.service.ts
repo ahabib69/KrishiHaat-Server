@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import AppError from '../../utils/AppError';
 import { Batch } from '../batch/batch.model';
+import { PaymentGateway } from '../payment/payment.gateway';
 import { TAuthUser } from '../user/user.interface';
 import { Order } from './order.model';
 import { TCreateOrderPayload } from './order.validation';
@@ -42,9 +43,12 @@ const createOrder = async (buyer: TAuthUser, payload: TCreateOrderPayload) => {
   // Any total, price or delivery charge sent by the browser is ignored.
   const totalAmount = payload.quantityKg * batch.pricePerKg + batch.deliveryCharge;
 
+  // Checked before anything is saved, so no order is created when online payment is not set up
+  PaymentGateway.checkIsReady();
+
   // availableKg is NOT changed here. The stock goes down only after the payment
   // is validated (payment module), so an unpaid order never holds stock.
-  return Order.create({
+  const order = await Order.create({
     batchId: batch._id,
     // Snapshot of the batch, so the order history stays the same if the batch is edited later
     batchTitle: batch.title,
@@ -67,6 +71,28 @@ const createOrder = async (buyer: TAuthUser, payload: TCreateOrderPayload) => {
     paymentStatus: 'unpaid',
     tranId: createTranId(),
   });
+
+  // Ask SSLCommerz for a payment page for exactly the total saved above.
+  // One order = one tranId = one payment page.
+  try {
+    const gatewayUrl = await PaymentGateway.createSession({
+      tranId: order.tranId,
+      totalAmount: order.totalAmount,
+      productName: batch.title,
+      customerName: order.buyerName,
+      customerEmail: order.buyerEmail,
+      customerPhone: order.buyerPhone,
+      customerAddress: order.deliveryAddress,
+      customerCity: order.deliveryDistrict,
+    });
+
+    return { order, gatewayUrl };
+  } catch (error) {
+    // The buyer never reached the payment page, so this order can never be paid
+    await Order.updateOne({ _id: order._id }, { status: 'failed' });
+
+    throw error;
+  }
 };
 
 const getMyOrders = async (buyerEmail: string) => {
