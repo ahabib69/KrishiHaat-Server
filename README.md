@@ -6,7 +6,7 @@ Express + MongoDB API for **KrishiHaat**, a farm-to-home harvest pre-order platf
 
 ## Tech
 
-Node.js, Express 5, TypeScript, MongoDB, Mongoose, Zod, BetterAuth, JSON Web Token, SSLCommerz (sandbox, BDT).
+Node.js, Express 5, TypeScript, MongoDB, Mongoose, Zod, BetterAuth, JSON Web Token, SSLCommerz (sandbox, BDT), Google Gemini API.
 
 ## Run locally
 
@@ -16,7 +16,8 @@ cp .env.example .env         # fill in MONGODB_URI, BETTER_AUTH_SECRET and JWT_S
 npm run dev                  # http://localhost:5000
 ```
 
-Ordering also needs `SSLC_STORE_ID` and `SSLC_STORE_PASSWD` (see [Payments](#payments-sslcommerz)).
+Ordering also needs `SSLC_STORE_ID` and `SSLC_STORE_PASSWD` (see [Payments](#payments-sslcommerz)),
+and the Harvest Assistant needs `GEMINI_API_KEY` (see [Harvest Assistant](#harvest-assistant-gemini)).
 Everything else works without them.
 
 No MongoDB Atlas cluster yet? `npm run db:local` starts a local MongoDB on port 27017
@@ -39,7 +40,8 @@ src/
   utils/            AppError, catchAsync, sendResponse, shared Zod pieces, escapeRegex
 scripts/            local-db helper and the seed script (seed.ts, seedData.ts, seedDatabase.ts)
 tests/              vitest + supertest tests (run on a temporary in-memory MongoDB,
-                    SSLCommerz is replaced by tests/fakeSslcommerz.ts)
+                    SSLCommerz is replaced by tests/fakeSslcommerz.ts,
+                    Gemini is replaced by tests/fakeGemini.ts)
 ```
 
 Health check: `GET /api/health`
@@ -190,7 +192,91 @@ The IPN call comes from the SSLCommerz server, so it only arrives when `SERVER_U
 The statistics are calculated by MongoDB aggregation pipelines (`$match`, `$group`, `$sum`) in `modules/stats/stats.service.ts`.
 Revenue and kg sold count only orders with `paymentStatus: paid`.
 
-AI routes (Gemini) are added in the next phase.
+### Harvest Assistant (Gemini)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/api/ai/chat` | logged in | Asks the Harvest Assistant one question. Body: `message` (1 to 1000 characters) and optional `history`. Returns `data: { reply, batches }`. |
+
+Request and response:
+
+```jsonc
+// POST /api/ai/chat
+{
+  "message": "Which mango batches are open now?",
+  "history": [
+    { "role": "user", "text": "Hello" },
+    { "role": "model", "text": "Hello! Ask me about crops or open batches." }
+  ]
+}
+
+// 200
+{
+  "success": true,
+  "message": "Harvest Assistant answered",
+  "data": {
+    "reply": "Himsagar Mango - Late June Garden Pick costs 95 taka per kg ...",
+    "batches": [{ "_id": "...", "title": "Himsagar Mango - Late June Garden Pick", "pricePerKg": 95, "availableKg": 600, "...": "..." }]
+  }
+}
+```
+
+**How an answer is made**
+
+1. The browser never talks to Google. It sends the question to this server, which holds `GEMINI_API_KEY`.
+   The key goes to Gemini in the `x-goog-api-key` header and is not in any response or log line.
+2. For every question the server reads MongoDB again (`modules/ai/ai.service.ts`):
+   - batches with `status: 'open'` and a harvest date still ahead - the same rule the order API uses -
+     with title, crop, category, district, farm, harvest date, price, stock, minimum order and delivery charge
+   - the active crops with category, season and description
+3. These lines are added to the fixed rules in `modules/ai/ai.constant.ts` and sent as the system instruction.
+   The rules tell the assistant that this data is the only source for batches, prices, stock, dates, districts and farms,
+   that it must never invent or estimate them, and that general farming advice must be marked as general guidance.
+4. `batches` in the response holds up to 3 real batch records from MongoDB whose exact title is in the answer.
+   The chat page shows them as "Live from KrishiHaat" cards, so the price and stock on a card always come from
+   the database. A batch the AI made up is not in MongoDB and can never get a card.
+
+**Rules worth knowing**
+
+- The server keeps no chat history. The chat page sends the earlier questions and answers of the open tab as
+  `history` (at most 12 messages, in turn, starting with a question). No sixth collection is used.
+- At most 50 open batches are sent, the ones with the nearest harvest date. Emails, orders, payments and accounts are never sent.
+- Anything else in the body (a system instruction, a model name, batch data) is dropped by the Zod schema.
+- Gemini's Markdown symbols (`**bold**`, `#` headings, `* ` list marks) are removed because the chat shows plain text.
+- An AI can still write a wrong sentence. The data, the rules and the cards lower that risk, they cannot remove it.
+  The chat page says so under the input.
+
+**Errors** - the message is always written by this server, Google's wording is never passed on:
+
+| Status | When | Message |
+| --- | --- | --- |
+| 400 | empty or too long question, wrong `history` | `Validation failed` with `errorSources` |
+| 401 | no token, wrong token, deleted account | from `verifyToken` |
+| 429 | Gemini answered 429 (quota used up) | "The Harvest Assistant has answered too many questions for now. Please wait a few minutes and try again." |
+| 503 | `GEMINI_API_KEY` is missing, or Gemini refused the key or the model (400, 401, 403, 404) | "The Harvest Assistant is not available right now. Please try again later." |
+| 502 | Gemini answered 5xx, could not be reached, took longer than 20 seconds, or sent no text | "The Harvest Assistant could not answer just now. Please try again." |
+| 200 | Gemini blocked the question (safety) | a polite sentence that the assistant cannot help with that |
+
+The real reason of a 503 or 502 is written to the server log (without the key).
+
+**Set up Gemini**
+
+1. Create a free API key at <https://aistudio.google.com/apikey>.
+2. Put it in `.env` and restart the server:
+
+   ```
+   GEMINI_API_KEY=your_key
+   GEMINI_MODEL=
+   ```
+
+   `GEMINI_MODEL` can stay empty. The default is `gemini-flash-latest`. Set it when Google renames its models.
+3. The key belongs in this file and in the server's hosting dashboard only. Never put it in a client `.env` file.
+
+> **Not verified yet:** no real Gemini answer has been received. There is no API key in this project yet.
+> The endpoint is covered by automated tests against a stand-in for the Gemini API (`tests/fakeGemini.ts`)
+> that follows the documented `generateContent` request and response. One real call was made with a made-up key:
+> Google refused it and the server answered 503 as planned. With a real key, one question in the chat page
+> still has to be asked before this part counts as finished. It also shows whether `gemini-flash-latest` is accepted.
 
 ## Seed data
 
@@ -223,7 +309,7 @@ The seeded orders and payments are demo records (transaction IDs start with `SEE
 npm test          # vitest + supertest against an in-memory MongoDB (no real database needed)
 ```
 
-314 tests in 13 files:
+396 tests in 14 files:
 
 | File | Covers |
 | --- | --- |
@@ -237,6 +323,7 @@ npm test          # vitest + supertest against an in-memory MongoDB (no real dat
 | `payment-init.test.ts` | what is sent to SSLCommerz (total, BDT, callback URLs), unique `tranId`, missing credentials, localhost in production, gateway refusal, and one full journey each for success, fail and cancel |
 | `payment-callback.test.ts` | verified success, callbacks that must change nothing (made-up `val_id`, lower amount, wrong currency, the payment of another order, SSLCommerz unreachable), repeated and simultaneous callbacks, twelve buyers paying for the last 100 kg at once, `refund_pending`, fail, cancel, IPN |
 | `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId` |
+| `ai.test.ts` | who can ask, invalid requests, what is sent to Gemini, answers grounded in MongoDB (open batches, prices, stock, dates, districts, crops), no card for a made-up batch, missing key, quota, Gemini failures, timeouts, refusals, the key never in a response or log |
 | `admin.test.ts` | user list, operator verification, admin batch list, access rules |
 | `stats.test.ts` | operator and admin numbers checked against hand-calculated values |
 | `seed.test.ts` | seed creates the expected data, a second run changes nothing |
