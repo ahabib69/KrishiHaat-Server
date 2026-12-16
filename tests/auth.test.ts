@@ -89,6 +89,14 @@ describe('registration', () => {
     expect(await User.countDocuments({ email: 'rahim@example.com' })).toBe(1);
   });
 
+  it('keeps exactly one unique index on users.email', async () => {
+    const indexes = await User.collection.indexes();
+    const emailIndexes = indexes.filter((index) => JSON.stringify(index.key) === '{"email":1}');
+
+    expect(emailIndexes).toHaveLength(1);
+    expect(emailIndexes[0]).toMatchObject({ name: 'users_email_uidx', unique: true });
+  });
+
   it('never stores the password in plain text', async () => {
     const account = await mongoose.connection.collection('account').findOne({ providerId: 'credential' });
 

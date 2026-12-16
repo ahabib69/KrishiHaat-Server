@@ -7,7 +7,7 @@ import { TUser, USER_ROLES } from './user.interface';
 const userSchema = new Schema<TUser>(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
     emailVerified: { type: Boolean, default: false },
     image: { type: String, default: '' },
     role: { type: String, enum: USER_ROLES, default: 'user' },
@@ -20,5 +20,9 @@ const userSchema = new Schema<TUser>(
   },
   { timestamps: true, collection: 'users' },
 );
+
+// One account per email. BetterAuth creates this same unique index under this name,
+// so we use the same name here and the two definitions never conflict.
+userSchema.index({ email: 1 }, { unique: true, name: 'users_email_uidx' });
 
 export const User = model<TUser>('User', userSchema);
