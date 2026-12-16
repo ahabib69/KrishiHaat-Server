@@ -10,12 +10,24 @@ import router from './routes';
 
 const app: Application = express();
 
+// Makes req.ip the visitor's address instead of the address of the proxy in front of us
+app.set('trust proxy', config.trustProxyHops);
+
 // Only the KrishiHaat frontend is allowed to call this API from a browser
 app.use(cors({ origin: config.clientUrls, credentials: true }));
 
 // BetterAuth handles every /api/auth/* request (sign-up, sign-in, sign-out, session, Google callback).
 // It reads the request body by itself, so it must be mounted before express.json().
-app.all('/api/auth/{*any}', toNodeHandler(auth));
+app.all(
+  '/api/auth/{*any}',
+  (req, _res, next) => {
+    // BetterAuth limits login attempts per IP. We hand it the IP that Express worked out,
+    // overwriting anything the browser may have put in this header.
+    req.headers['x-client-ip'] = req.ip;
+    next();
+  },
+  toNodeHandler(auth),
+);
 
 app.use(express.json());
 

@@ -31,6 +31,10 @@ const config = {
 
   // Only for previews that show the site inside an iframe on another domain
   crossSiteCookies: process.env.AUTH_CROSS_SITE_COOKIES === 'true',
+
+  // How many reverse proxies (hosting load balancer, Next.js proxy) sit in front of this server.
+  // Express needs it to find the visitor's real IP, which the login rate limit is based on.
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS) || 0,
 };
 
 export default config;

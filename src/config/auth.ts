@@ -88,6 +88,9 @@ export const auth = betterAuth({
   },
 
   advanced: {
+    // Set in app.ts from req.ip, used by BetterAuth's built-in rate limit (active in production)
+    ipAddress: { ipAddressHeaders: ['x-client-ip'] },
+
     // Normal deployments keep BetterAuth's defaults (SameSite=Lax, Secure on https).
     // A preview shown inside an iframe on another domain needs SameSite=None cookies.
     defaultCookieAttributes: config.crossSiteCookies
