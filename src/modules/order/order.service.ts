@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import AppError from '../../utils/AppError';
 import { Batch } from '../batch/batch.model';
 import { PaymentGateway } from '../payment/payment.gateway';
+import { Payment } from '../payment/payment.model';
 import { TAuthUser } from '../user/user.interface';
 import { TOrder } from './order.interface';
 import { Order } from './order.model';
@@ -116,8 +117,31 @@ const getMyOrderByTranId = async (buyerEmail: string, tranId: string) => {
   return order;
 };
 
+// The order and its confirmed payment, for the invoice. An order gets an invoice only after
+// SSLCommerz confirmed the payment, so an unpaid, failed or cancelled attempt has none.
+const getMyInvoiceData = async (buyerEmail: string, tranId: string) => {
+  const order = await Order.findOne({ tranId, buyerEmail });
+
+  if (!order) {
+    throw new AppError(404, 'Order not found');
+  }
+
+  if (order.paymentStatus === 'unpaid') {
+    throw new AppError(400, 'An invoice is available only for a paid order');
+  }
+
+  const payment = await Payment.findOne({ tranId, status: 'VALID' });
+
+  if (!payment) {
+    throw new AppError(404, 'The payment of this order was not found');
+  }
+
+  return { order, payment };
+};
+
 export const OrderService = {
   createOrder,
   getMyOrders,
   getMyOrderByTranId,
+  getMyInvoiceData,
 };

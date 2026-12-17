@@ -17,5 +17,6 @@ router.post(
 // Reading "my orders" stays open to every logged-in account: the list is filtered by the email in the token
 router.get('/my', verifyToken, OrderController.getMyOrders);
 router.get('/my/:tranId', verifyToken, OrderController.getMyOrderByTranId);
+router.get('/my/:tranId/invoice', verifyToken, OrderController.downloadMyInvoice);
 
 export const OrderRoutes = router;
