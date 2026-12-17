@@ -13,6 +13,7 @@ import {
   createAccount,
   cropPayload,
   saveOrder,
+  secondBuyer,
   secondOperator,
   unverifiedOperator,
   validBuyer,
@@ -24,6 +25,7 @@ let karimToken = '';
 let salmaToken = '';
 let jahidToken = ''; // unverified operator with no batches
 let buyerToken = '';
+let sadiaToken = ''; // second buyer, created by the buyer statistics tests
 
 const createBatch = async (token: string, cropId: string, changes: Record<string, unknown>) => {
   const response = await request(app).post('/api/batches').set(bearer(token)).send(batchPayload(cropId, changes));
@@ -103,13 +105,24 @@ describe('GET /api/operator/stats', () => {
       openBatches: 2,
       kgSold: 70, // 10 + 20 + 40
       revenue: 4320, // 1050 + 2050 + 1220
+      // best seller first. The cancelled batch has no paid order, so it is not listed.
+      salesByBatch: [
+        { batchId: expect.any(String), title: 'Mango batch', kgSold: 30, revenue: 3100 },
+        { batchId: expect.any(String), title: 'Potato batch', kgSold: 40, revenue: 1220 },
+      ],
     });
   });
 
   it('another operator gets their own numbers', async () => {
     const response = await request(app).get('/api/operator/stats').set(bearer(salmaToken));
 
-    expect(response.body.data).toEqual({ totalBatches: 1, openBatches: 0, kgSold: 2, revenue: 1900 });
+    expect(response.body.data).toEqual({
+      totalBatches: 1,
+      openBatches: 0,
+      kgSold: 2,
+      revenue: 1900,
+      salesByBatch: [{ batchId: expect.any(String), title: 'Honey batch', kgSold: 2, revenue: 1900 }],
+    });
   });
 
   it('an email in the query string does not show another operator\'s numbers', async () => {
@@ -124,7 +137,7 @@ describe('GET /api/operator/stats', () => {
     const response = await request(app).get('/api/operator/stats').set(bearer(jahidToken));
 
     expect(response.status).toBe(200);
-    expect(response.body.data).toEqual({ totalBatches: 0, openBatches: 0, kgSold: 0, revenue: 0 });
+    expect(response.body.data).toEqual({ totalBatches: 0, openBatches: 0, kgSold: 0, revenue: 0, salesByBatch: [] });
   });
 });
 
@@ -152,6 +165,21 @@ describe('GET /api/admin/stats', () => {
     });
   });
 
+  it('counts the paid orders, the kg sold and the batches of every status', async () => {
+    const response = await request(app).get('/api/admin/stats').set(bearer(adminToken));
+
+    expect(response.body.data).toMatchObject({
+      paidOrders: 4, // the unpaid order and the one waiting for a refund are not counted
+      totalKgSold: 72, // 10 + 20 + 40 + 2
+    });
+    expect(response.body.data.batchesByStatus).toEqual([
+      { status: 'open', count: 2 },
+      { status: 'dispatched', count: 1 },
+      { status: 'delivered', count: 0 },
+      { status: 'cancelled', count: 1 },
+    ]);
+  });
+
   it('groups the revenue by crop category and lists all six categories', async () => {
     const response = await request(app).get('/api/admin/stats').set(bearer(adminToken));
 
@@ -175,5 +203,101 @@ describe('GET /api/admin/stats', () => {
     expect(admin.body.data.totalRevenue).toBe(6540);
     expect(admin.body.data.revenueByCategory[1]).toEqual({ category: 'Vegetable', revenue: 1540, kgSold: 50 });
     expect(operator.body.data).toMatchObject({ kgSold: 80, revenue: 4640 });
+  });
+});
+
+// The two groups below add their own accounts, batches and orders, so they run after the
+// platform-wide numbers above have been checked
+describe('GET /api/operator/stats - chart data', () => {
+  it('the chart data holds the five best batches only, and still names a batch that was deleted', async () => {
+    const riceOperator = { ...validOperator, name: 'Rice Operator', email: 'rice@example.com', farmName: 'Rice Farm' };
+    const riceToken = await createAccount(riceOperator, { isVerified: true });
+    const crop = await Crop.findOne({ name: 'Potato' }).orFail();
+
+    // Seven batches. Batch n sells n kg at 100 tk/kg + 20 delivery, so batch 7 earns the most.
+    for (let n = 1; n <= 7; n++) {
+      const batchId = await createBatch(riceToken, crop._id.toString(), {
+        title: `Rice batch ${n}`,
+        pricePerKg: 100,
+        deliveryCharge: 20,
+        minOrderKg: 1,
+      });
+      await saveOrder(batchId, validBuyer.email, n);
+    }
+
+    await Batch.deleteOne({ title: 'Rice batch 7' });
+
+    const response = await request(app).get('/api/operator/stats').set(bearer(riceToken));
+
+    expect(response.body.data.kgSold).toBe(28); // all seven batches are in the totals
+    expect(response.body.data.salesByBatch.map((item: { title: string }) => item.title)).toEqual([
+      'Rice batch 7',
+      'Rice batch 6',
+      'Rice batch 5',
+      'Rice batch 4',
+      'Rice batch 3',
+    ]);
+    expect(response.body.data.salesByBatch[0]).toMatchObject({ kgSold: 7, revenue: 720 });
+  });
+});
+
+describe('GET /api/user/stats', () => {
+  it('401 without a token, 403 for an operator and an admin', async () => {
+    const noToken = await request(app).get('/api/user/stats');
+    const asOperator = await request(app).get('/api/user/stats').set(bearer(karimToken));
+    const asAdmin = await request(app).get('/api/user/stats').set(bearer(adminToken));
+
+    expect(noToken.status).toBe(401);
+    expect(asOperator.status).toBe(403);
+    expect(asOperator.body.message).toBe('Forbidden: only buyers can do this');
+    expect(asAdmin.status).toBe(403);
+  });
+
+  it('counts only what the logged-in buyer paid for', async () => {
+    sadiaToken = await createAccount(secondBuyer);
+    const mangoBatch = await Batch.findOne({ title: 'Mango batch' }).orFail();
+    const honeyBatch = await Batch.findOne({ title: 'Honey batch' }).orFail();
+
+    await saveOrder(mangoBatch._id.toString(), secondBuyer.email, 3); // 3 x 100 + 50 = 350, confirmed
+    await saveOrder(mangoBatch._id.toString(), secondBuyer.email, 9, false); // never paid
+    const delivered = await saveOrder(honeyBatch._id.toString(), secondBuyer.email, 1); // 900 + 100 = 1000
+    await Order.updateOne({ _id: delivered._id }, { status: 'delivered' });
+    const refund = await saveOrder(mangoBatch._id.toString(), secondBuyer.email, 4);
+    await Order.updateOne({ _id: refund._id }, { status: 'cancelled', paymentStatus: 'refund_pending' });
+
+    const response = await request(app).get('/api/user/stats').set(bearer(sadiaToken));
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      paidOrders: 2,
+      kgOrdered: 4, // 3 + 1. The unpaid 9 kg and the 4 kg waiting for a refund are not counted.
+      totalSpent: 1350,
+      upcomingOrders: 1, // the confirmed mango order. The honey order is already delivered.
+      refundPending: 1,
+    });
+  });
+
+  it('an email in the query string does not show another buyer\'s numbers', async () => {
+    const response = await request(app)
+      .get(`/api/user/stats?email=${validBuyer.email}&buyerEmail=${validBuyer.email}`)
+      .set(bearer(sadiaToken));
+
+    expect(response.body.data.totalSpent).toBe(1350);
+  });
+
+  it('a buyer who never ordered gets zeros', async () => {
+    const newBuyer = { ...validBuyer, name: 'New Buyer', email: 'new-buyer@example.com' };
+    const newBuyerToken = await createAccount(newBuyer);
+
+    const response = await request(app).get('/api/user/stats').set(bearer(newBuyerToken));
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      paidOrders: 0,
+      kgOrdered: 0,
+      totalSpent: 0,
+      upcomingOrders: 0,
+      refundPending: 0,
+    });
   });
 });

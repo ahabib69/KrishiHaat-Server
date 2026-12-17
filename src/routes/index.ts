@@ -21,7 +21,7 @@ const moduleRoutes = [
   { path: '/admin/users', route: AdminUserRoutes },
   { path: '/admin/batches', route: AdminBatchRoutes },
   { path: '/admin/payments', route: AdminPaymentRoutes },
-  // /operator/stats and /admin/stats
+  // /user/stats, /operator/stats and /admin/stats
   { path: '/', route: StatsRoutes },
 ];
 
