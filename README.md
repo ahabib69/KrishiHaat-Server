@@ -35,7 +35,7 @@ have only been tested against stand-ins so far. This table is the honest state o
 
 | Part | How it was tested | Tested against the real service? |
 | --- | --- | --- |
-| Express API, validation, roles, ownership | 402 automated tests + manual requests against the running server | Yes, nothing external is involved |
+| Express API, validation, roles, ownership | 413 automated tests + manual requests against the running server | Yes, nothing external is involved |
 | MongoDB | Real MongoDB: a local replica set (`npm run db:local`) in development, an in-memory MongoDB in the tests | **MongoDB Atlas has not been used yet** (no Atlas connection string was provided) |
 | Email and password login (BetterAuth) | Automated tests + manual login in the browser | Yes, BetterAuth runs inside this server |
 | Google login | The code switches it on when both Google credentials are set | **No.** There are no Google OAuth credentials yet, so the Google flow has never been run |
@@ -79,7 +79,7 @@ src/
     payment/        route, controller, service, model, interface + payment.gateway.ts (SSLCommerz)
     ai/             route, controller, service, validation, ai.constant.ts (rules), ai.gemini.ts (Gemini)
     user/           token and profile endpoints, admin user list, operator verification
-    stats/          operator and admin statistics (aggregation pipelines)
+    stats/          buyer, operator and admin statistics (aggregation pipelines)
   middlewares/      auth.ts (verifyToken, verifyUser, verifyOperator, verifyAdmin),
                     validateRequest.ts, notFound.ts, globalErrorHandler.ts
   utils/            AppError, catchAsync, sendResponse, commonValidation, escapeRegex
@@ -622,7 +622,6 @@ GET /api/batches?search=mango&sort=price-asc&page=1
       "deliveryCharge": 160,
       "status": "open",
       "operatorName": "Abdul Karim",
-      "operatorEmail": "karim@krishihaat.com",
       "farmName": "Barendra Harvest Group",
       "createdAt": "2026-12-16T17:26:54.250Z",
       "__v": 0
@@ -634,6 +633,10 @@ GET /api/batches?search=mango&sort=price-asc&page=1
   "totalPages": 1
 }
 ```
+
+**The operator's email is not public.** `GET /api/batches` and `GET /api/batches/:id` leave `operatorEmail` out of the
+answer, because a visitor has no use for it. The operator sees it on their own batches (`/api/batches/my` and the
+answers to create, edit and status change) and the admin sees it in `/api/admin/batches`.
 
 **`POST /api/batches` body**
 
@@ -716,7 +719,6 @@ Response (201). The frontend sends the buyer's browser to `gatewayUrl`:
       "cropName": "Himsagar Mango",
       "image": "https://...",
       "harvestDate": "2027-01-30T17:26:54.250Z",
-      "operatorEmail": "karim@krishihaat.com",
       "farmName": "Barendra Harvest Group",
       "buyerName": "Nusrat Jahan",
       "buyerEmail": "nusrat@krishihaat.com",
@@ -750,6 +752,9 @@ Without store credentials the real server answers this instead, and saves nothin
 `GET /api/orders/my` and `GET /api/orders/my/:tranId` return the order object shown above
 (`"message": "Your orders retrieved"` / `"Order retrieved"`).
 
+The order document in MongoDB also stores `operatorEmail` (it decides which operator may see the order). The three
+buyer answers above leave it out. The operator gets their own orders from `GET /api/batches/:id/orders`.
+
 ### 8.7 Payments
 
 | Method | Path | Access | Notes |
@@ -761,7 +766,8 @@ Without store credentials the real server answers this instead, and saves nothin
 | POST | `/api/payments/cancel` | SSLCommerz | Closes a still unpaid order as `cancelled`. Redirects to `/payment/cancel`. |
 | POST | `/api/payments/ipn` | SSLCommerz | The success report sent from server to server. Answers 200 JSON. |
 
-A payment record (this one is a seeded demo record of a failed attempt):
+A payment record as the admin gets it (this one is a seeded demo record of a failed attempt).
+`GET /api/payments/my` returns the same fields without `operatorEmail`:
 
 ```json
 {
@@ -795,16 +801,44 @@ A success callback for an unknown or unverifiable transaction changes nothing an
 
 | Method | Path | Access | Result |
 | --- | --- | --- | --- |
-| GET | `/api/operator/stats` | operator | Numbers of the logged-in operator. |
-| GET | `/api/admin/stats` | admin | Numbers of the whole platform. |
+| GET | `/api/user/stats` | buyer (role `user`) | Numbers of the logged-in buyer's own orders. |
+| GET | `/api/operator/stats` | operator | Numbers of the logged-in operator, with the sales of each batch. |
+| GET | `/api/admin/stats` | admin | Numbers of the whole platform, with the data of the two admin charts. |
+
+Each route answers 401 without a token and 403 for any other role. Whose numbers are counted comes from the token,
+never from the request.
+
+```json
+{
+  "success": true,
+  "message": "Your statistics retrieved",
+  "data": { "paidOrders": 5, "kgOrdered": 157, "totalSpent": 22890, "upcomingOrders": 4, "refundPending": 0 }
+}
+```
+
+`paidOrders`, `kgOrdered` and `totalSpent` count only orders with `paymentStatus: paid`. `upcomingOrders` are orders that
+are paid and not delivered yet (`confirmed` or `dispatched`). `refundPending` are orders waiting for a refund.
 
 ```json
 {
   "success": true,
   "message": "Operator statistics retrieved",
-  "data": { "totalBatches": 6, "openBatches": 5, "kgSold": 142, "revenue": 19600 }
+  "data": {
+    "totalBatches": 6,
+    "openBatches": 5,
+    "kgSold": 142,
+    "revenue": 19600,
+    "salesByBatch": [
+      { "batchId": "6b22c9de38eaae95884c8856", "title": "Himsagar Mango - Early Pick of the Season", "kgSold": 80, "revenue": 10700 },
+      { "batchId": "6b22c9de38eaae95884c884b", "title": "Himsagar Mango - First Week of June", "kgSold": 60, "revenue": 6900 },
+      { "batchId": "6b22c9de38eaae95884c884e", "title": "Sundarban Khalisha Honey - Spring Collection", "kgSold": 2, "revenue": 2000 }
+    ]
+  }
 }
 ```
+
+`salesByBatch` holds the five batches with the highest paid revenue, the best one first. A batch without a paid order
+is not in it.
 
 ```json
 {
@@ -815,7 +849,15 @@ A success callback for an unknown or unverifiable transaction changes nothing an
     "totalOperators": 3,
     "pendingOperators": 1,
     "totalBatches": 14,
+    "paidOrders": 8,
+    "totalKgSold": 262,
     "totalRevenue": 44900,
+    "batchesByStatus": [
+      { "status": "open", "count": 11 },
+      { "status": "dispatched", "count": 1 },
+      { "status": "delivered", "count": 1 },
+      { "status": "cancelled", "count": 1 }
+    ],
     "revenueByCategory": [
       { "category": "Fruit", "revenue": 17600, "kgSold": 140 },
       { "category": "Vegetable", "revenue": 2280, "kgSold": 60 },
@@ -829,8 +871,9 @@ A success callback for an unknown or unverifiable transaction changes nothing an
 ```
 
 The numbers above come from the seed data. They are calculated by MongoDB aggregation pipelines
-(`$match`, `$group`, `$sum`) in `modules/stats/stats.service.ts`. Revenue and kg sold count only orders with
-`paymentStatus: paid`. `revenueByCategory` always lists all six categories.
+(`$match`, `$group`, `$sum`) in `modules/stats/stats.service.ts`, so the dashboards add nothing up in the browser.
+Revenue and kg sold count only orders with `paymentStatus: paid`. `revenueByCategory` always lists all six categories
+and `batchesByStatus` all four statuses, with 0 where there is nothing.
 
 ### 8.9 Harvest Assistant
 
@@ -1206,7 +1249,7 @@ The repository has no lint script. `npm run typecheck` is the static check.
 (`krishihaat_test`) and sets test-only secrets. The test files run one after another because they share that database.
 The development database is never touched.
 
-**402 tests in 14 files**, all passing at the time of writing (a little over a minute).
+**413 tests in 14 files**, all passing at the time of writing (a little over a minute).
 
 | File | Covers |
 | --- | --- |
@@ -1215,14 +1258,14 @@ The development database is never touched.
 | `middleware.test.ts` | 401 / 403 behaviour of every auth middleware |
 | `crop.test.ts` | public list, admin-only create / edit / delete, duplicate names, delete restriction, deactivation |
 | `batch.test.ts` | who can create, validation, ownership, edit and delete rules, all 16 status changes, cancellation and `refund_pending` |
-| `batch-listing.test.ts` | search, category and district filters, three sorts, exactly 9 per page |
+| `batch-listing.test.ts` | search, category and district filters, three sorts, exactly 9 per page, no operator email in the public answers |
 | `order.test.ts` | quantity rules, server-side total, fake totals ignored, stock unchanged, my orders, only buyers can order (an operator and an admin get 403 and nothing is saved, a role sent in the body is ignored) |
 | `payment-init.test.ts` | what is sent to SSLCommerz (total, BDT, callback URLs), unique `tranId`, missing credentials, localhost in production, gateway refusal, one full journey each for success, fail and cancel |
 | `payment-callback.test.ts` | verified success, callbacks that must change nothing (made-up `val_id`, lower amount, wrong currency, the payment of another order, SSLCommerz unreachable), repeated and simultaneous callbacks, twelve buyers paying for the last 100 kg at once, `refund_pending`, fail, cancel, IPN |
-| `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId` |
+| `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId`, the operator's email only in the admin list |
 | `ai.test.ts` | who can ask, invalid requests, what is sent to Gemini, answers grounded in MongoDB, no card for a made-up batch, nothing stored, missing key, quota, failures, timeouts, refusals, the key never in a response or log |
 | `admin.test.ts` | user list, operator verification, admin batch list, access rules |
-| `stats.test.ts` | operator and admin numbers checked against hand-calculated values |
+| `stats.test.ts` | buyer, operator and admin numbers checked against hand-calculated values, sales per batch, batches per status, access rules |
 | `seed.test.ts` | the seed creates the expected data, a second run changes nothing |
 
 **About the stand-ins.** `tests/fakeSslcommerz.ts` and `tests/fakeGemini.ts` replace `fetch` for the SSLCommerz and Gemini
@@ -1282,6 +1325,9 @@ the production `MONGODB_URI` and a `SEED_PASSWORD` of your choice.
   Nobody can register as admin. `isVerified` cannot be set by a client.
 - **Ownership comes from the token.** The operator of a batch and the buyer of an order are taken from the verified
   token, never from the request. A buyer can only read their own orders and payments.
+- **Email addresses are not handed out.** The public batch routes do not return the operator's email, and a buyer's
+  orders and payments do not either. The buyer's phone and address are returned only to the buyer and to the operator
+  who owns the batch. Only the admin's lists show both email addresses.
 - **Money is calculated on the server.** A total, price or delivery charge sent by the browser is ignored.
 - **A payment callback is only a claim.** An order is confirmed only after SSLCommerz itself confirms the `val_id`,
   the transaction ID, the currency and the amount.
