@@ -35,7 +35,7 @@ have only been tested against stand-ins so far. This table is the honest state o
 
 | Part | How it was tested | Tested against the real service? |
 | --- | --- | --- |
-| Express API, validation, roles, ownership | 397 automated tests + manual requests against the running server | Yes, nothing external is involved |
+| Express API, validation, roles, ownership | 402 automated tests + manual requests against the running server | Yes, nothing external is involved |
 | MongoDB | Real MongoDB: a local replica set (`npm run db:local`) in development, an in-memory MongoDB in the tests | **MongoDB Atlas has not been used yet** (no Atlas connection string was provided) |
 | Email and password login (BetterAuth) | Automated tests + manual login in the browser | Yes, BetterAuth runs inside this server |
 | Google login | The code switches it on when both Google credentials are set | **No.** There are no Google OAuth credentials yet, so the Google flow has never been run |
@@ -340,8 +340,8 @@ That is why `baseURL` in `config/auth.ts` is the first address in `CLIENT_URL`.
 | `verifyOperator` | role is `operator`. Requests that are not `GET` also need `isVerified: true` | 403 |
 | `verifyAdmin` | role is `admin` | 403 |
 
-`verifyUser` exists but no route uses it at the moment: `POST /api/orders` only asks for `verifyToken`,
-so any logged-in account can place an order.
+`POST /api/orders` uses `verifyToken` and then `verifyUser`: only a buyer account (role `user`) can place an order.
+An operator or an admin gets 403 `Forbidden: only buyers can do this`, a guest gets 401. Reading the batches stays public.
 
 **Registration rules** (checked by a Zod schema in a BetterAuth hook, and again by a database hook):
 
@@ -674,7 +674,7 @@ The response (201, `"message": "Batch created"`) is the batch object shown above
 
 | Method | Path | Access | Notes |
 | --- | --- | --- | --- |
-| POST | `/api/orders` | logged in | Saves the order and opens the SSLCommerz payment page. 201. |
+| POST | `/api/orders` | buyer (role `user`) | Saves the order and opens the SSLCommerz payment page. 201. Operators and admins get 403. |
 | GET | `/api/orders/my` | logged in | Orders of the logged-in buyer, newest first. |
 | GET | `/api/orders/my/:tranId` | logged in | One own order by transaction ID. 404 for an order of anybody else. |
 
@@ -1206,7 +1206,7 @@ The repository has no lint script. `npm run typecheck` is the static check.
 (`krishihaat_test`) and sets test-only secrets. The test files run one after another because they share that database.
 The development database is never touched.
 
-**397 tests in 14 files**, all passing at the time of writing (a little over a minute).
+**402 tests in 14 files**, all passing at the time of writing (a little over a minute).
 
 | File | Covers |
 | --- | --- |
@@ -1216,7 +1216,7 @@ The development database is never touched.
 | `crop.test.ts` | public list, admin-only create / edit / delete, duplicate names, delete restriction, deactivation |
 | `batch.test.ts` | who can create, validation, ownership, edit and delete rules, all 16 status changes, cancellation and `refund_pending` |
 | `batch-listing.test.ts` | search, category and district filters, three sorts, exactly 9 per page |
-| `order.test.ts` | quantity rules, server-side total, fake totals ignored, stock unchanged, my orders |
+| `order.test.ts` | quantity rules, server-side total, fake totals ignored, stock unchanged, my orders, only buyers can order (an operator and an admin get 403 and nothing is saved, a role sent in the body is ignored) |
 | `payment-init.test.ts` | what is sent to SSLCommerz (total, BDT, callback URLs), unique `tranId`, missing credentials, localhost in production, gateway refusal, one full journey each for success, fail and cancel |
 | `payment-callback.test.ts` | verified success, callbacks that must change nothing (made-up `val_id`, lower amount, wrong currency, the payment of another order, SSLCommerz unreachable), repeated and simultaneous callbacks, twelve buyers paying for the last 100 kg at once, `refund_pending`, fail, cancel, IPN |
 | `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId` |
