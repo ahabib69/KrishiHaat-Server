@@ -146,7 +146,7 @@ const cancelPayment = (tranId: string) => closeUnpaidOrder(tranId, 'CANCELLED');
 // ---------- Payment history ----------
 
 const getMyPayments = async (buyerEmail: string) => {
-  return Payment.find({ buyerEmail }).sort({ createdAt: -1 });
+  return Payment.find({ buyerEmail }).select('-operatorEmail').sort({ createdAt: -1 });
 };
 
 const getAllPayments = async () => {

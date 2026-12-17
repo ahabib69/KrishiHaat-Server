@@ -118,6 +118,21 @@ describe('GET /api/payments/my', () => {
     expect(response.body.data[0]).toMatchObject({ tranId: sadiaTranId, status: 'VALID', amount: 1250 });
   });
 
+  it("a buyer's orders and payments do not contain the operator's email", async () => {
+    const payments = await request(app).get('/api/payments/my').set(bearer(rahimToken));
+    const orders = await request(app).get('/api/orders/my').set(bearer(rahimToken));
+    const oneOrder = await request(app).get(`/api/orders/my/${rahimPaidTranId}`).set(bearer(rahimToken));
+
+    expect(payments.body.data).toHaveLength(3);
+    expect(orders.body.data).toHaveLength(3);
+    expect(oneOrder.body.data.farmName).toBe(validOperator.farmName);
+
+    for (const response of [payments, orders, oneOrder]) {
+      expect(JSON.stringify(response.body)).not.toContain('operatorEmail');
+      expect(JSON.stringify(response.body)).not.toContain(validOperator.email);
+    }
+  });
+
   it('returns an empty list for an account that never paid', async () => {
     const response = await request(app).get('/api/payments/my').set(bearer(operatorToken));
 

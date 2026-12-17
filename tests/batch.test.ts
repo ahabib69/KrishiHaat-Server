@@ -229,6 +229,21 @@ describe('GET /api/batches/:id and GET /api/batches/my', () => {
     expect(response.body.data.title).toBe('Public detail batch');
   });
 
+  it("the public batch answer does not contain the operator's email, for a visitor or a buyer", async () => {
+    const batch = await createBatch({ title: 'Batch without a public email' });
+
+    const asVisitor = await request(app).get(`/api/batches/${batch._id}`);
+    const asBuyer = await request(app).get(`/api/batches/${batch._id}`).set(bearer(buyerToken));
+
+    for (const response of [asVisitor, asBuyer]) {
+      expect(response.status).toBe(200);
+      expect(response.body.data).not.toHaveProperty('operatorEmail');
+      expect(JSON.stringify(response.body)).not.toContain(validOperator.email);
+      // What a buyer needs to trust the batch is still there
+      expect(response.body.data).toMatchObject({ operatorName: validOperator.name, farmName: validOperator.farmName });
+    }
+  });
+
   it('404 for an unknown batch and 400 for a broken ID', async () => {
     const unknown = await request(app).get(`/api/batches/${UNKNOWN_ID}`);
     const broken = await request(app).get('/api/batches/123');

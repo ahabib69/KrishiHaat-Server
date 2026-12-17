@@ -92,6 +92,16 @@ describe('POST /api/orders - opening the SSLCommerz payment page', () => {
     expect(gatewayUrl).toBe(`https://sandbox.sslcommerz.com/EasyCheckOut/test${order.tranId}`);
   });
 
+  it("the answer does not contain the operator's email, but the saved order still has it", async () => {
+    const response = await placeOrder(rahimToken);
+    const savedOrder = await Order.findOne({ tranId: response.body.data.order.tranId }).orFail();
+
+    expect(response.body.data.order).not.toHaveProperty('operatorEmail');
+    expect(response.body.data.order.farmName).toBe(validOperator.farmName);
+    expect(JSON.stringify(response.body)).not.toContain(validOperator.email);
+    expect(savedOrder.operatorEmail).toBe(validOperator.email);
+  });
+
   it('sends the total calculated by the server, in BDT, with the tranId of the order', async () => {
     const response = await placeOrder(rahimToken);
     const form = lastSessionForm();

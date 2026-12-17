@@ -3,6 +3,7 @@ import AppError from '../../utils/AppError';
 import { Batch } from '../batch/batch.model';
 import { PaymentGateway } from '../payment/payment.gateway';
 import { TAuthUser } from '../user/user.interface';
+import { TOrder } from './order.interface';
 import { Order } from './order.model';
 import { TCreateOrderPayload } from './order.validation';
 
@@ -86,7 +87,11 @@ const createOrder = async (buyer: TAuthUser, payload: TCreateOrderPayload) => {
       customerCity: order.deliveryDistrict,
     });
 
-    return { order, gatewayUrl };
+    // The operator's email stays inside the API, like in the order history below
+    const orderForBuyer: Partial<TOrder> = order.toObject();
+    delete orderForBuyer.operatorEmail;
+
+    return { order: orderForBuyer, gatewayUrl };
   } catch (error) {
     // The buyer never reached the payment page, so this order can never be paid
     await Order.updateOne({ _id: order._id }, { status: 'failed' });
@@ -95,13 +100,14 @@ const createOrder = async (buyer: TAuthUser, payload: TCreateOrderPayload) => {
   }
 };
 
+// A buyer sees the farm name of an order, not the operator's email
 const getMyOrders = async (buyerEmail: string) => {
-  return Order.find({ buyerEmail }).sort({ createdAt: -1 });
+  return Order.find({ buyerEmail }).select('-operatorEmail').sort({ createdAt: -1 });
 };
 
 // The buyer's email is part of the search, so a tranId of someone else's order finds nothing
 const getMyOrderByTranId = async (buyerEmail: string, tranId: string) => {
-  const order = await Order.findOne({ tranId, buyerEmail });
+  const order = await Order.findOne({ tranId, buyerEmail }).select('-operatorEmail');
 
   if (!order) {
     throw new AppError(404, 'Order not found');

@@ -170,6 +170,24 @@ describe('GET /api/batches - pagination (Challenge 3)', () => {
     expect(all.every((batch) => batch.status === 'open')).toBe(true);
     expect(all.some((batch) => batch.title.startsWith('Closed'))).toBe(false);
   });
+
+  it("the operator's email is on no page of the public list, with or without filters", async () => {
+    const queries = ['', '?page=2', '?page=3', '?search=mango&category=Fruit&district=Rajshahi&sort=price-desc'];
+
+    for (const query of queries) {
+      const { body, batches } = await getList(query);
+
+      expect(batches.length).toBeGreaterThan(0);
+      expect(batches.every((batch) => !('operatorEmail' in batch))).toBe(true);
+      expect(JSON.stringify(body)).not.toContain('karim@example.com');
+    }
+  });
+
+  it('the farm and the name of the operator are still shown', async () => {
+    const { batches } = await getList();
+
+    expect(batches[0]).toMatchObject({ operatorName: 'Karim Mia', farmName: expect.any(String) });
+  });
 });
 
 describe('GET /api/batches - search and filters (Challenge 1)', () => {

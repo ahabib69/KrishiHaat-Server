@@ -55,6 +55,10 @@ const createBatch = async (operator: TAuthUser, payload: TCreateBatchPayload) =>
   });
 };
 
+// The operator's email is needed inside the API (ownership) but a visitor has no use for it,
+// so the two public routes leave it out of their answer
+const PUBLIC_FIELDS = '-operatorEmail';
+
 // Public listing: search + filters + sort + pagination, all done by MongoDB (Challenge 1 and 3)
 const getAllBatches = async (query: TBatchQuery) => {
   const filter: QueryFilter<TBatch> = { status: 'open' };
@@ -88,7 +92,7 @@ const getAllBatches = async (query: TBatchQuery) => {
   const skip = (page - 1) * BATCHES_PER_PAGE;
 
   const [batches, total] = await Promise.all([
-    Batch.find(filter).sort(sort).skip(skip).limit(BATCHES_PER_PAGE),
+    Batch.find(filter).select(PUBLIC_FIELDS).sort(sort).skip(skip).limit(BATCHES_PER_PAGE),
     Batch.countDocuments(filter),
   ]);
 
@@ -101,7 +105,7 @@ const getAllBatches = async (query: TBatchQuery) => {
 };
 
 const getSingleBatch = async (id: string) => {
-  const batch = await Batch.findById(id);
+  const batch = await Batch.findById(id).select(PUBLIC_FIELDS);
 
   if (!batch) {
     throw new AppError(404, 'Batch not found');

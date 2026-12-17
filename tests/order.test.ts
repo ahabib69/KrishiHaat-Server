@@ -103,11 +103,16 @@ describe('POST /api/orders', () => {
       cropName: 'Himsagar Mango',
       image: batch.image,
       harvestDate: batch.harvestDate.toISOString(),
-      operatorEmail: validOperator.email,
       farmName: validOperator.farmName,
       buyerName: validBuyer.name,
       buyerEmail: validBuyer.email,
     });
+
+    // The operator's email is part of the saved snapshot, but it is not sent to the buyer
+    const savedOrder = await Order.findOne({ tranId: response.body.data.order.tranId }).orFail();
+
+    expect(savedOrder.operatorEmail).toBe(validOperator.email);
+    expect(response.body.data.order).not.toHaveProperty('operatorEmail');
   });
 
   it('ignores a fake total, price, buyer and status sent by the client', async () => {
