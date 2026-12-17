@@ -2,6 +2,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import app from '../src/app';
 import config from '../src/config';
 import { verifyAdmin, verifyOperator, verifyToken, verifyUser } from '../src/middlewares/auth';
 import globalErrorHandler from '../src/middlewares/globalErrorHandler';
@@ -169,5 +170,22 @@ describe('operator verification', () => {
     const response = await request(testApp).get('/admin-only').set(bearer(adminToken));
 
     expect(response.status).toBe(403);
+  });
+});
+
+describe('security headers', () => {
+  it('every answer has the helmet headers and does not name Express', async () => {
+    const health = await request(app).get('/api/health');
+    const missing = await request(app).get('/api/no-such-route');
+
+    for (const response of [health, missing]) {
+      expect(response.headers['x-powered-by']).toBeUndefined();
+      expect(response.headers['x-content-type-options']).toBe('nosniff');
+      expect(response.headers['x-frame-options']).toBe('SAMEORIGIN');
+      expect(response.headers['strict-transport-security']).toContain('max-age=');
+    }
+
+    expect(health.status).toBe(200);
+    expect(missing.status).toBe(404);
   });
 });

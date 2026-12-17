@@ -1,6 +1,7 @@
 import { toNodeHandler } from 'better-auth/node';
 import cors from 'cors';
 import express, { Application, Request, Response } from 'express';
+import helmet from 'helmet';
 import mongoose from 'mongoose';
 import config from './config';
 import { auth } from './config/auth';
@@ -12,6 +13,10 @@ const app: Application = express();
 
 // Makes req.ip the visitor's address instead of the address of the proxy in front of us
 app.set('trust proxy', config.trustProxyHops);
+
+// Standard security headers on every answer (no content sniffing, no framing, https only once it
+// was used) and no "X-Powered-By: Express" header
+app.use(helmet());
 
 // Only the KrishiHaat frontend is allowed to call this API from a browser
 app.use(cors({ origin: config.clientUrls, credentials: true }));
