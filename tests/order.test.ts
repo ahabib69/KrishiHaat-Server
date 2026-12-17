@@ -6,6 +6,7 @@ import { Crop } from '../src/modules/crop/crop.model';
 import { Order } from '../src/modules/order/order.model';
 import { startFakeGateway } from './fakeSslcommerz';
 import {
+  adminAccount,
   batchPayload,
   bearer,
   closeTestDB,
@@ -300,5 +301,50 @@ describe('GET /api/orders/my', () => {
       .set(bearer(sadiaToken));
 
     expect(response.body.data).toHaveLength(2);
+  });
+});
+
+describe('POST /api/orders - only buyers can order', () => {
+  it('403 for an operator, and no order is saved', async () => {
+    const ordersBefore = await Order.countDocuments();
+
+    const response = await placeOrder(operatorToken);
+
+    expect(response.status).toBe(403);
+    expect(response.body.message).toBe('Forbidden: only buyers can do this');
+    expect(response.body.data).toBeUndefined();
+    expect(await Order.countDocuments()).toBe(ordersBefore);
+  });
+
+  it('403 for an admin, and no order is saved', async () => {
+    const adminToken = await createAccount(adminAccount, { role: 'admin' });
+    const ordersBefore = await Order.countDocuments();
+
+    const response = await placeOrder(adminToken);
+
+    expect(response.status).toBe(403);
+    expect(await Order.countDocuments()).toBe(ordersBefore);
+  });
+
+  it('a role sent in the request body does not turn an operator into a buyer', async () => {
+    const response = await placeOrder(operatorToken, { role: 'user' });
+
+    expect(response.status).toBe(403);
+  });
+
+  it('the role is checked before the order details, so an operator never sees the validation errors', async () => {
+    const response = await placeOrder(operatorToken, { quantityKg: 0, buyerPhone: '123' });
+
+    expect(response.status).toBe(403);
+  });
+
+  it('a buyer can still order after those refused attempts, and the stock was not touched by them', async () => {
+    const newBatchId = await createBatch({ totalKg: 60 });
+
+    await placeOrder(operatorToken, { batchId: newBatchId }).expect(403);
+    const response = await placeOrder(sadiaToken, { batchId: newBatchId });
+
+    expect(response.status).toBe(201);
+    expect((await Batch.findById(newBatchId))?.availableKg).toBe(60);
   });
 });
