@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: krishihaat-api
+    runtime: node
+    autoDeploy: false
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: SERVER_URL
+        sync: false
+      - key: TRUST_PROXY_HOPS
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: AUTH_CROSS_SITE_COOKIES
+        value: "false"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: SSLC_STORE_ID
+        sync: false
+      - key: SSLC_STORE_PASSWD
+        sync: false
+      - key: SSLC_IS_LIVE
+        value: "false"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: SEED_PASSWORD
+        sync: false

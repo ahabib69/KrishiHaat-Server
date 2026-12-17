@@ -35,7 +35,7 @@ have only been tested against stand-ins so far. This table is the honest state o
 
 | Part | How it was tested | Tested against the real service? |
 | --- | --- | --- |
-| Express API, validation, roles, ownership | 413 automated tests + manual requests against the running server | Yes, nothing external is involved |
+| Express API, validation, roles, ownership | 424 automated tests in 15 files + manual health/API requests against the running server | Yes, nothing external is involved |
 | MongoDB | Real MongoDB: a local replica set (`npm run db:local`) in development, an in-memory MongoDB in the tests | **MongoDB Atlas has not been used yet** (no Atlas connection string was provided) |
 | Email and password login (BetterAuth) | Automated tests + manual login in the browser | Yes, BetterAuth runs inside this server |
 | Google login | The code switches it on when both Google credentials are set | **No.** There are no Google OAuth credentials yet, so the Google flow has never been run |
@@ -51,12 +51,13 @@ What still has to happen before the two integrations count as finished is writte
 | Purpose | Package |
 | --- | --- |
 | Runtime and language | Node.js, TypeScript 5 |
-| HTTP server | Express 5 |
+| HTTP server | Express 5 with Helmet security headers |
 | Database | MongoDB with Mongoose 9 (the native `mongodb` driver is used by BetterAuth) |
 | Validation | Zod 4 |
 | Login and sessions | BetterAuth with its MongoDB adapter |
 | API access tokens | `jsonwebtoken` (HS256) |
 | Payments | SSLCommerz, called with Node's built-in `fetch` (no SDK) |
+| Invoices | PDFKit, rendered on the server from the saved order and verified payment |
 | AI | Google Gemini API, called with Node's built-in `fetch` (no SDK) |
 | Development and tests | `tsx`, Vitest, Supertest, `mongodb-memory-server` |
 
@@ -75,7 +76,7 @@ src/
   modules/
     crop/           route, controller, service, model, interface, validation
     batch/          the same files + batch.constant.ts (9 per page, allowed status changes)
-    order/          the same files
+    order/          the same files + order.invoice.ts (PDF invoice)
     payment/        route, controller, service, model, interface + payment.gateway.ts (SSLCommerz)
     ai/             route, controller, service, validation, ai.constant.ts (rules), ai.gemini.ts (Gemini)
     user/           token and profile endpoints, admin user list, operator verification
@@ -85,7 +86,7 @@ src/
   utils/            AppError, catchAsync, sendResponse, commonValidation, escapeRegex
   types/            adds `user` to the Express request type
 scripts/            local-db.ts, seed.ts, seedData.ts, seedDatabase.ts
-tests/              14 test files, helpers, fakeSslcommerz.ts, fakeGemini.ts
+tests/              15 test files, helpers, fakeSslcommerz.ts, fakeGemini.ts
 ```
 
 ### How a request travels
@@ -680,6 +681,7 @@ The response (201, `"message": "Batch created"`) is the batch object shown above
 | POST | `/api/orders` | buyer (role `user`) | Saves the order and opens the SSLCommerz payment page. 201. Operators and admins get 403. |
 | GET | `/api/orders/my` | logged in | Orders of the logged-in buyer, newest first. |
 | GET | `/api/orders/my/:tranId` | logged in | One own order by transaction ID. 404 for an order of anybody else. |
+| GET | `/api/orders/my/:tranId/invoice` | logged in, owning buyer | PDF attachment only when a matching `VALID` payment is saved; 404 for another buyer or missing payment, 400 while unpaid. Uses `private, no-store`. |
 
 `POST /api/orders` body:
 
@@ -703,6 +705,8 @@ The response (201, `"message": "Batch created"`) is the batch object shown above
 
 A `totalAmount`, price or delivery charge in the body is ignored. For this example the server calculates
 `20 * 95 + 160 = 2060` taka.
+
+The invoice route uses the same owner check as order history, then requires a saved `VALID` payment. It builds the PDF from database values; a `refund_pending` invoice clearly says that the money was received but the refund has not been sent. `assets/fonts/HindSiliguri-Regular.ttf` and `HindSiliguri-SemiBold.ttf` are bundled for Bangla names and addresses. The PDF labels are English.
 
 Response (201). The frontend sends the buyer's browser to `gatewayUrl`:
 
@@ -1249,7 +1253,7 @@ The repository has no lint script. `npm run typecheck` is the static check.
 (`krishihaat_test`) and sets test-only secrets. The test files run one after another because they share that database.
 The development database is never touched.
 
-**413 tests in 14 files**, all passing at the time of writing (a little over a minute).
+**424 tests in 15 files**, all passing in the final Phase 8 run (about 4 minutes 17 seconds).
 
 | File | Covers |
 | --- | --- |
@@ -1263,6 +1267,7 @@ The development database is never touched.
 | `payment-init.test.ts` | what is sent to SSLCommerz (total, BDT, callback URLs), unique `tranId`, missing credentials, localhost in production, gateway refusal, one full journey each for success, fail and cancel |
 | `payment-callback.test.ts` | verified success, callbacks that must change nothing (made-up `val_id`, lower amount, wrong currency, the payment of another order, SSLCommerz unreachable), repeated and simultaneous callbacks, twelve buyers paying for the last 100 kg at once, `refund_pending`, fail, cancel, IPN |
 | `payment-history.test.ts` | own payments only, admin-only payment list, own order by `tranId`, the operator's email only in the admin list |
+| `invoice.test.ts` | invoice available only to the owning buyer after a saved `VALID` payment; correct PDF headers, private no-cache response and no other buyer's data |
 | `ai.test.ts` | who can ask, invalid requests, what is sent to Gemini, answers grounded in MongoDB, no card for a made-up batch, nothing stored, missing key, quota, failures, timeouts, refusals, the key never in a response or log |
 | `admin.test.ts` | user list, operator verification, admin batch list, access rules |
 | `stats.test.ts` | buyer, operator and admin numbers checked against hand-calculated values, sales per batch, batches per status, access rules |
@@ -1275,7 +1280,7 @@ That is what the real runs in sections 10 and 11 are for.
 
 ## 16. Deployment
 
-> The server has not been deployed yet, so this section is the configuration the code needs, not a record of a deployment.
+> The server has not been deployed yet, so this section is the configuration the code needs, not a record of a deployment. `render.yaml` is a prepared Render blueprint with `autoDeploy: false`; nobody has linked or deployed it.
 
 The server is a normal long-running Node process (`app.listen` in `src/server.ts`). The repository contains no
 platform-specific files (no serverless entry file, no `vercel.json`, no Dockerfile), so it fits a host that runs a
@@ -1288,6 +1293,8 @@ Node web service. A serverless platform would need an adapter that is not part o
 | Health check path | `/api/health` |
 | Node version | 20.19 or newer |
 
+Local verification: the compiled `dist/server.js` was started with `NODE_ENV=production` on a local port; `/api/health` returned 200 with the database connected, and Helmet headers (`nosniff`, `SAMEORIGIN`, `no-referrer`) were present. This is not a hosted deployment or a verification of the real proxy chain.
+
 Environment on the host:
 
 | Variable | Production value |
@@ -1297,7 +1304,7 @@ Environment on the host:
 | `MONGODB_URI` | the Atlas connection string. Allow the host in Atlas Network Access |
 | `CLIENT_URL` | the deployed frontend address, `https://...`, first in the list, no trailing slash |
 | `SERVER_URL` | the public address of this server, `https://...`. Never localhost |
-| `TRUST_PROXY_HOPS` | the number of proxies between the visitor and this server. Requests arrive through the frontend's `/api` proxy and usually through the host's load balancer, so this is normally 2. Confirm it on the real host |
+| `TRUST_PROXY_HOPS` | set to the actual reverse-proxy chain for the selected host. The `/api` proxy and host load balancer may both be in that chain; verify the provider's topology rather than assuming a value |
 | `BETTER_AUTH_SECRET`, `JWT_SECRET` | new values for production, never the development ones |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional. Add `<CLIENT_URL>/api/auth/callback/google` as the redirect URI in Google Cloud Console |
 | `AUTH_CROSS_SITE_COOKIES` | `false` |
@@ -1305,12 +1312,13 @@ Environment on the host:
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | the key, and optionally a model code |
 | `SEED_PASSWORD` | only if the production database is seeded |
 
-After deploying:
+After the user authorizes a deployment:
 
-1. Open `<SERVER_URL>/api/health` and expect `"database": "connected"`.
-2. Set `SERVER_URL` of the **frontend** to this server's address, so its `/api` proxy points here.
-3. Register, log in and open a dashboard on the deployed frontend.
-4. Run the payment test plan of section 10, including the IPN, and ask the Harvest Assistant one question.
+1. Create the service from `render.yaml` (or configure an equivalent Node web service); enter the secrets and URLs from the table above. `autoDeploy` is disabled in the blueprint.
+2. Open `<SERVER_URL>/api/health` and expect `"database": "connected"`. The local development API and the compiled server in production mode both returned this answer; no hosted health check has run.
+3. Set `SERVER_URL` of the **frontend** to this server's public HTTPS origin before its build, and set this server's `CLIENT_URL` to the public frontend origin.
+4. Register, log in and open a dashboard on the deployed frontend.
+5. Only with real sandbox/AI/OAuth credentials, run the SSLCommerz plan in section 10 and send one real Gemini question; those checks remain outstanding.
 
 To seed a deployed database, run `npm run seed` from your own machine with `NODE_ENV=production`,
 the production `MONGODB_URI` and a `SEED_PASSWORD` of your choice.
@@ -1335,6 +1343,7 @@ the production `MONGODB_URI` and a `SEED_PASSWORD` of your choice.
 - **Validation.** Every request body is checked by a Zod schema. Unknown keys are dropped. Image links must be
   `http` or `https`. Search text is escaped before it is used in a regular expression.
 - **CORS** allows only the origins in `CLIENT_URL`, and BetterAuth rejects other origins.
+- **HTTP headers** are set by `helmet()` in `app.ts`; Express does not disclose its `X-Powered-By` header.
 - **Cookies** are `HttpOnly`. They are `SameSite=Lax` and `Secure` on https by BetterAuth's defaults.
   `AUTH_CROSS_SITE_COOKIES=true` loosens this to `SameSite=None` and is meant for iframe previews only.
 - **Errors** do not leak internals in production: no stack trace, and unknown errors answer `Something went wrong`.
