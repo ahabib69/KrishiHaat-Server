@@ -30,12 +30,11 @@ This repository is the backend only. The Next.js frontend lives in its own repos
 
 ## 1. What is verified and what is not
 
-Everything in this README describes code that exists and has been run. Two external services, however,
-have only been tested against stand-ins so far. This table is the honest state of the project.
+The application has local test coverage, but several external integrations and hosted behavior remain unverified. Automated tests use stand-ins for SSLCommerz and Gemini; Atlas and Google OAuth have not been connected. This table separates local evidence from real-service verification.
 
 | Part | How it was tested | Tested against the real service? |
 | --- | --- | --- |
-| Express API, validation, roles, ownership | 424 automated tests in 15 files + manual health/API requests against the running server | Yes, nothing external is involved |
+| Express API, validation, roles, ownership | 454 automated tests in 20 files + local health/API requests | Yes, nothing external is involved |
 | MongoDB | Real MongoDB: a local replica set (`npm run db:local`) in development, an in-memory MongoDB in the tests | **MongoDB Atlas has not been used yet** (no Atlas connection string was provided) |
 | Email and password login (BetterAuth) | Automated tests + manual login in the browser | Yes, BetterAuth runs inside this server |
 | Google login | The code switches it on when both Google credentials are set | **No.** There are no Google OAuth credentials yet, so the Google flow has never been run |
@@ -65,12 +64,13 @@ What still has to happen before the two integrations count as finished is writte
 
 ```
 src/
-  server.ts         connects MongoDB, starts listening, closes connections on shutdown
-  app.ts            the Express app: CORS, BetterAuth, JSON body, routes, error handlers
+  server.ts         connects MongoDB, binds the host port, closes connections on shutdown
+  app.ts            the Express app: CORS, proxy guard, BetterAuth, JSON body, routes, error handlers
   config/
-    index.ts        reads .env and stops the start-up when a required variable is missing
+    index.ts        reads .env and stops start-up when a required variable is missing
     db.ts           Mongoose connection
     auth.ts         BetterAuth setup (MongoDB adapter, extra user fields, hooks, cookies)
+  cli/bootstrapAdmin.ts   manual, one-time first production administrator command
   constants/        the 64 districts of Bangladesh
   routes/index.ts   mounts every module router under /api
   modules/
@@ -79,14 +79,13 @@ src/
     order/          the same files + order.invoice.ts (PDF invoice)
     payment/        route, controller, service, model, interface + payment.gateway.ts (SSLCommerz)
     ai/             route, controller, service, validation, ai.constant.ts (rules), ai.gemini.ts (Gemini)
-    user/           token and profile endpoints, admin user list, operator verification
+    user/           token/profile endpoints, admin user list, operator verification and guarded bootstrap
     stats/          buyer, operator and admin statistics (aggregation pipelines)
-  middlewares/      auth.ts (verifyToken, verifyUser, verifyOperator, verifyAdmin),
-                    validateRequest.ts, notFound.ts, globalErrorHandler.ts
-  utils/            AppError, catchAsync, sendResponse, commonValidation, escapeRegex
+  middlewares/      apiProxyGuard.ts, auth.ts, validateRequest.ts, notFound.ts, globalErrorHandler.ts
+  utils/            AppError, catchAsync, sendResponse, commonValidation, escapeRegex, serverBinding
   types/            adds `user` to the Express request type
-scripts/            local-db.ts, seed.ts, seedData.ts, seedDatabase.ts
-tests/              15 test files, helpers, fakeSslcommerz.ts, fakeGemini.ts
+scripts/            local-db.ts, seed.ts, seedData.ts, seedDatabase.ts, seedPolicy.ts
+tests/              20 test files, helpers, fakeSslcommerz.ts, fakeGemini.ts
 ```
 
 ### How a request travels
@@ -121,18 +120,19 @@ All of them are read in one place, `src/config/index.ts`. `.env` is git-ignored.
 
 | Variable | Required | Default | What it is for |
 | --- | --- | --- | --- |
-| `NODE_ENV` | no | `development` | `production` hides internal error details, switches on the login rate limit and makes the seed script ask for `SEED_PASSWORD`. |
+| `NODE_ENV` | no | `development` | `production` hides internal error details, enables the login rate limit, requires `API_PROXY_SHARED_SECRET` and disables the demo seed. |
 | `PORT` | no | `5000` | Port the server listens on. |
 | `MONGODB_URI` | **yes** | - | MongoDB connection string. The database name in the string is the database that is used. |
 | `CLIENT_URL` | no | `http://localhost:3000` | Address of the frontend. Used for CORS, for BetterAuth (`baseURL` and trusted origins) and for sending the buyer back after a payment. Several origins can be given, separated by commas. **The first one must be the real frontend.** |
 | `SERVER_URL` | no | `http://localhost:5000` | Public address of this server. SSLCommerz callbacks are built from it (`<SERVER_URL>/api/payments/...`). |
-| `TRUST_PROXY_HOPS` | no | `0` | Number of reverse proxies in front of the server. Needed so the login rate limit sees the visitor's IP and not the proxy's. |
+| `API_PROXY_SHARED_SECRET` | production only | empty | Random secret shared by the Vercel server-side API proxy and Render. It authenticates the Vercel-supplied client-IP header for rate limiting; it is not API authorization and must not reach the browser. |
 | `BETTER_AUTH_SECRET` | **yes** | - | Secret BetterAuth signs its session cookies with. |
 | `JWT_SECRET` | **yes** | - | Secret the 15-minute API access tokens are signed with. Use a different value than `BETTER_AUTH_SECRET`. |
 | `GOOGLE_CLIENT_ID` | no | empty | Google OAuth client ID. Google login is on only when this and the secret are both set. |
 | `GOOGLE_CLIENT_SECRET` | no | empty | Google OAuth client secret. |
 | `AUTH_CROSS_SITE_COOKIES` | no | `false` | `true` makes the session cookie `SameSite=None; Secure; Partitioned`. Only for a preview that shows the site inside an iframe on another domain. Leave it `false` otherwise. |
-| `SEED_PASSWORD` | only in production | development password | Password given to the accounts created by `npm run seed`. |
+| `SEED_PASSWORD` | local seed only | development password | Optional local override for demo accounts. The demo seed refuses to run in production. |
+| `ALLOW_REMOTE_DEMO_SEED` | optional, non-production only | `false` | Must be explicitly `true` to seed a remote/staging database; never set it in production. Local loopback MongoDB needs no opt-in. |
 | `SSLC_STORE_ID` | for ordering | empty | SSLCommerz store ID. |
 | `SSLC_STORE_PASSWD` | for ordering | empty | SSLCommerz store password. |
 | `SSLC_IS_LIVE` | no | `false` | `false` = sandbox (test money). `true` = real payments with a live store. |
@@ -157,7 +157,8 @@ MONGODB_URI=mongodb://127.0.0.1:27017/krishihaat?replicaSet=rs0
 
 CLIENT_URL=http://localhost:3000
 SERVER_URL=http://localhost:5000
-TRUST_PROXY_HOPS=0
+# Leave empty locally; production Vercel and Render must share a random value of at least 32 bytes.
+API_PROXY_SHARED_SECRET=
 
 BETTER_AUTH_SECRET=<output of: openssl rand -base64 32>
 JWT_SECRET=<output of: openssl rand -base64 32, a second time>
@@ -167,6 +168,7 @@ GOOGLE_CLIENT_SECRET=
 AUTH_CROSS_SITE_COOKIES=false
 
 SEED_PASSWORD=
+ALLOW_REMOTE_DEMO_SEED=false
 
 SSLC_STORE_ID=<your-sandbox-store-id>
 SSLC_STORE_PASSWD=<your-sandbox-store-password>
@@ -354,15 +356,19 @@ An operator or an admin gets 403 `Forbidden: only buyers can do this`, a guest g
 - `POST /api/auth/update-user` accepts only `name`, `image`, `phone`, `district`, `address` and `farmName`.
   Any other key (`role`, `email`, `isVerified`, ...) is rejected.
 
-**Admin accounts** cannot be registered. The only way to get one is the seed script (section 14).
+**Admin accounts** cannot be registered. The development seed creates one only for local demo data (section 14). A fresh production database uses the explicit one-time BetterAuth bootstrap described in section 16; never run the demo seed in production.
 
 **Google login** switches on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set. In Google Cloud Console
 the authorized redirect URI is `<CLIENT_URL>/api/auth/callback/google`. An account created through Google is a
 `user` with `isVerified: false`. This flow has not been run with real credentials yet.
 
-**Rate limit.** BetterAuth's built-in limit for the login routes is active when `NODE_ENV=production`
-(its default for sign-in and sign-up is 3 attempts per 10 seconds per IP). The IP is the one Express works out,
-so `TRUST_PROXY_HOPS` must match the number of proxies in front of the server.
+**Rate limit and client IP.** BetterAuth's built-in limit for the login routes is active when `NODE_ENV=production`
+(its default for sign-in and sign-up is 3 attempts per 10 seconds per IP). Express `trust proxy` is `false`; Render's
+`X-Forwarded-For` chain is never used. A Vercel request gets a single client IP only when its `API_PROXY_SHARED_SECRET`
+checks out; the guard copies that validated address into server-controlled `x-client-ip`. A supplied but mismatched
+proxy secret is rejected. Direct Render requests without the internal proxy headers remain available and use the socket
+peer, so their rate-limit bucket is shared/coarser but cannot be selected by a caller. If Vercel does not provide one
+valid address, Vercel traffic also falls back to the socket peer.
 
 ### Trying it with curl
 
@@ -1203,8 +1209,10 @@ For 502 and 503 the response stays friendly on purpose. The real reason is in th
 | Paid, but the order stays `pending` | The success callback did not reach the server (`SERVER_URL` wrong) or the validation failed. On a local machine the IPN cannot arrive at all. |
 | Harvest Assistant answers 503 | `GEMINI_API_KEY` is missing or refused, or `GEMINI_MODEL` is not a valid model code. See the `Gemini:` log line. |
 | Harvest Assistant answers 429 | The Gemini quota of the key is used up. Wait and try again. |
-| Login rate limit blocks everybody at once in production | `TRUST_PROXY_HOPS` is too low, so every visitor seems to have the proxy's IP. |
-| `npm run seed` fails with `Set SEED_PASSWORD ...` | `NODE_ENV=production` needs `SEED_PASSWORD` in the environment. |
+| Vercel API requests return 503 or 403 | Missing `API_PROXY_SHARED_SECRET` returns 503 in the Vercel Proxy; a mismatched value returns 403 from Render. Configure the same secret in both services. |
+| Vercel login rate limits share one bucket | The shared secret did not validate or Vercel did not provide one valid client IP header; the safe fallback is the Render socket peer. Check configuration without logging header values. |
+| `npm run seed` fails in production | Expected: demo seeding is disabled in production. Use the one-time admin bootstrap only for the first administrator; it creates no demo data. |
+| The seed refuses a remote MongoDB URI in development | It requires an explicit `ALLOW_REMOTE_DEMO_SEED=true` opt-in for an isolated non-production database. Never set this in production. |
 | Seeded batches are no longer orderable | Their harvest dates are counted from the day the seed ran and have passed. Seed a fresh database. |
 
 ## 14. Seed data and development accounts
@@ -1222,7 +1230,7 @@ Accounts are created through BetterAuth, so the passwords are stored hashed.
 
 | Role | Email | Notes |
 | --- | --- | --- |
-| admin | `admin@krishihaat.com` | this script is the only way to get an admin account |
+| admin | `admin@krishihaat.com` | local development/demo account only; production uses the one-time bootstrap in section 16 |
 | operator | `karim@krishihaat.com` | verified, Barendra Harvest Group |
 | operator | `salma@krishihaat.com` | verified, Meghna Agro and Fisheries |
 | operator | `jahid@krishihaat.com` | **not verified**: cannot create batches until the admin verifies the account |
@@ -1233,10 +1241,10 @@ Development password for all six accounts: `KrishiHaat123`
 
 This password is public on purpose and is for local demo data only.
 
-- Set `SEED_PASSWORD` in `.env` to use another one.
-- With `NODE_ENV=production` the script refuses to run without `SEED_PASSWORD`, so a deployed database never gets the
-  development password.
-- The seeded orders and payments are demo records. Their transaction IDs start with `SEED-` and no payment was made for them.
+- Set `SEED_PASSWORD` in a local `.env` to override the development demo password.
+- `npm run seed` refuses every `NODE_ENV=production` run, whether or not `SEED_PASSWORD` is set.
+- Remote MongoDB URIs are also refused by default. Set `ALLOW_REMOTE_DEMO_SEED=true` only for a disposable non-production staging database; never set it in production.
+- The seeded orders and payments are demo records. Their transaction IDs start with `SEED-` and no payment was made for them. Never use them in a production database.
 
 ## 15. Tests, typecheck and production build
 
@@ -1253,7 +1261,7 @@ The repository has no lint script. `npm run typecheck` is the static check.
 (`krishihaat_test`) and sets test-only secrets. The test files run one after another because they share that database.
 The development database is never touched.
 
-**424 tests in 15 files**, all passing in the final Phase 8 run (about 4 minutes 17 seconds).
+**454 tests across 20 files** passed in the final Phase 12 regression run.
 
 | File | Covers |
 | --- | --- |
@@ -1272,6 +1280,11 @@ The development database is never touched.
 | `admin.test.ts` | user list, operator verification, admin batch list, access rules |
 | `stats.test.ts` | buyer, operator and admin numbers checked against hand-calculated values, sales per batch, batches per status, access rules |
 | `seed.test.ts` | the seed creates the expected data, a second run changes nothing |
+| `admin-bootstrap.test.ts` | production-only bootstrap preconditions, password and email validation, and refusal to promote an existing account |
+| `admin-bootstrap.integration.test.ts` | BetterAuth credential account, login, unique-admin index, concurrency, no session/demo data, and failure cleanup against disposable MongoMemoryServer |
+| `api-proxy-guard.test.ts` | forged forwarded-header removal, shared-secret validation, valid client-IP handling and direct-socket fallback |
+| `seed-policy.test.ts` | production refusal and remote database opt-in policy |
+| `server-binding.test.ts` | production `PORT`/`0.0.0.0` binding and local default behavior |
 
 **About the stand-ins.** `tests/fakeSslcommerz.ts` and `tests/fakeGemini.ts` replace `fetch` for the SSLCommerz and Gemini
 addresses only. The server code under test is the real code. What these tests prove is how **this server** behaves for
@@ -1288,12 +1301,14 @@ Node web service. A serverless platform would need an adapter that is not part o
 
 | Setting | Value |
 | --- | --- |
-| Build command | `npm install && npm run build` |
-| Start command | `npm start` |
+| Build command | `npm ci --include=dev && npm run build && npm prune --omit=dev` |
+| Start command | `npm start` (`node dist/server.js`) |
+| Bootstrap command | `npm run bootstrap:admin -- --confirm-first-production-admin` (manual, one-time only) |
 | Health check path | `/api/health` |
+| Listener | `PORT` on `0.0.0.0` in production; local default host in development |
 | Node version | 20.19 or newer |
 
-Local verification: the compiled `dist/server.js` was started with `NODE_ENV=production` on a local port; `/api/health` returned 200 with the database connected, and Helmet headers (`nosniff`, `SAMEORIGIN`, `no-referrer`) were present. This is not a hosted deployment or a verification of the real proxy chain.
+Local verification: the Render-equivalent build command passed with `NODE_ENV=production`, including `npm prune --omit=dev`. The compiled server also ran against an ephemeral in-memory MongoDB: `/api/health` returned 200, and `ss` confirmed `0.0.0.0` on the assigned `PORT`. Unit tests verify the production and development listener arguments. This is not a hosted deployment; actual Render headers and Vercel environment wiring remain unverified. `API_PROXY_SHARED_SECRET` gates use of the Vercel-supplied client IP.
 
 Environment on the host:
 
@@ -1304,24 +1319,37 @@ Environment on the host:
 | `MONGODB_URI` | the Atlas connection string. Allow the host in Atlas Network Access |
 | `CLIENT_URL` | the deployed frontend address, `https://...`, first in the list, no trailing slash |
 | `SERVER_URL` | the public address of this server, `https://...`. Never localhost |
-| `TRUST_PROXY_HOPS` | set to the actual reverse-proxy chain for the selected host. The `/api` proxy and host load balancer may both be in that chain; verify the provider's topology rather than assuming a value |
+| `API_PROXY_SHARED_SECRET` | A random value of at least 32 bytes, identical in Render and Vercel server-side environment settings. Render uses it to trust the client IP copied by Vercel; direct API requests without it use the socket peer. It is not authorization. |
 | `BETTER_AUTH_SECRET`, `JWT_SECRET` | new values for production, never the development ones |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional. Add `<CLIENT_URL>/api/auth/callback/google` as the redirect URI in Google Cloud Console |
 | `AUTH_CROSS_SITE_COOKIES` | `false` |
 | `SSLC_STORE_ID`, `SSLC_STORE_PASSWD`, `SSLC_IS_LIVE` | the sandbox store with `false` for the assignment |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | the key, and optionally a model code |
-| `SEED_PASSWORD` | only if the production database is seeded |
+| `SEED_PASSWORD` | development seed only; the seed script refuses production regardless of this variable |
+
+### One-time first production administrator
+
+Never run `npm run seed` against production. The seed script refuses all production runs, even when `SEED_PASSWORD` is set; it would otherwise create demo accounts, batches, orders and fake payment records.
+
+After the production database and API are configured, an explicitly authorized operator can run the compiled BetterAuth bootstrap once from the Render shell:
+
+```bash
+npm run bootstrap:admin -- --confirm-first-production-admin
+```
+
+For that single invocation, provide `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_PHONE` and `BOOTSTRAP_ADMIN_DISTRICT` through a secure, temporary shell/secret-injection method. Do not put their values in source control, the Blueprint, logs or public documentation. The password must be at least 16 characters and pass the existing registration rules.
+
+The script checks production mode, the explicit flag and a non-loopback MongoDB URI before connecting; refuses if an admin or the requested email already exists; creates the credential account through the same BetterAuth configuration with `autoSignIn=false` and role `user`; verifies the password-hash record; then promotes only that newly created user. It installs a partial unique index on `users.role = 'admin'` to prevent concurrent/repeated creation of multiple admins. It creates no crops, demo users, orders or payments. After success, remove the temporary bootstrap variables. If it reports a partial failure, inspect the user state before retrying; it never promotes an existing user.
 
 After the user authorizes a deployment:
 
-1. Create the service from `render.yaml` (or configure an equivalent Node web service); enter the secrets and URLs from the table above. `autoDeploy` is disabled in the blueprint.
-2. Open `<SERVER_URL>/api/health` and expect `"database": "connected"`. The local development API and the compiled server in production mode both returned this answer; no hosted health check has run.
-3. Set `SERVER_URL` of the **frontend** to this server's public HTTPS origin before its build, and set this server's `CLIENT_URL` to the public frontend origin.
-4. Register, log in and open a dashboard on the deployed frontend.
-5. Only with real sandbox/AI/OAuth credentials, run the SSLCommerz plan in section 10 and send one real Gemini question; those checks remain outstanding.
+1. Create the service from `render.yaml` (or configure an equivalent Node web service); set the Atlas URI, origins, separate auth/JWT secrets and `API_PROXY_SHARED_SECRET`. `autoDeploy` is disabled.
+2. Set the same `API_PROXY_SHARED_SECRET` in Vercel's server-side Production environment, and set Vercel `SERVER_URL` to the actual Render HTTPS origin before the client build.
+3. Open `<SERVER_URL>/api/health` and expect `"database": "connected"`. No hosted health check has run yet.
+4. Verify the Vercel `/api` rewrite adds the proxy headers. Direct Render API calls remain available but use the socket peer for rate limiting; the Render forwarded chain is deliberately ignored. Check the Vercel login IP bucket with a real request.
+5. Register, log in, open role dashboards and reload deep routes. Test real SSLCommerz sandbox, Gemini and Google OAuth only after their credentials are configured.
 
-To seed a deployed database, run `npm run seed` from your own machine with `NODE_ENV=production`,
-the production `MONGODB_URI` and a `SEED_PASSWORD` of your choice.
+Never seed the production database. To create the first production administrator, use the explicit one-time bootstrap above; it creates no demo data.
 
 ## 17. Security notes
 
@@ -1343,11 +1371,12 @@ the production `MONGODB_URI` and a `SEED_PASSWORD` of your choice.
 - **Validation.** Every request body is checked by a Zod schema. Unknown keys are dropped. Image links must be
   `http` or `https`. Search text is escaped before it is used in a regular expression.
 - **CORS** allows only the origins in `CLIENT_URL`, and BetterAuth rejects other origins.
+- **Proxy trust** is explicit: Express `trust proxy` is disabled and Render's raw forwarded-IP headers are ignored. BetterAuth receives a single Vercel-provided IP only when the shared secret validates; direct Render requests use the socket peer. No caller-supplied forwarded header controls the rate-limit address.
 - **HTTP headers** are set by `helmet()` in `app.ts`; Express does not disclose its `X-Powered-By` header.
 - **Cookies** are `HttpOnly`. They are `SameSite=Lax` and `Secure` on https by BetterAuth's defaults.
   `AUTH_CROSS_SITE_COOKIES=true` loosens this to `SameSite=None` and is meant for iframe previews only.
 - **Errors** do not leak internals in production: no stack trace, and unknown errors answer `Something went wrong`.
-- **The seed password** in this README is for local demo data. Production seeding requires `SEED_PASSWORD`.
+- **The seed password** in this README is for local demo data only. `npm run seed` always refuses `NODE_ENV=production`, even if `SEED_PASSWORD` is set.
 
 Known limits, stated openly:
 

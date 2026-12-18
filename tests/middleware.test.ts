@@ -44,7 +44,7 @@ beforeAll(async () => {
   await register(validBuyer);
   await register(validOperator);
   await register(adminAccount);
-  // An admin can only be made directly in the database (this is what the seed script will do)
+  // Public sign-up creates a normal user; this test promotes it directly to exercise admin middleware.
   await User.updateOne({ email: adminAccount.email }, { role: 'admin' });
 
   userToken = await getAccessToken(await login(validBuyer.email, validBuyer.password));

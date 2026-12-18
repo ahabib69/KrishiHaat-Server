@@ -4,6 +4,7 @@ import app from './app';
 import config from './config';
 import { authMongoClient } from './config/auth';
 import connectDB from './config/db';
+import { listenOnPlatformPort } from './utils/serverBinding';
 
 let server: Server;
 
@@ -11,7 +12,7 @@ const startServer = async () => {
   try {
     await connectDB();
 
-    server = app.listen(config.port, () => {
+    server = listenOnPlatformPort(app, config.port, config.nodeEnv, () => {
       console.log(`KrishiHaat server is running on port ${config.port}`);
     });
   } catch (error) {

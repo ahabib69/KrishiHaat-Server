@@ -3,7 +3,7 @@ services:
     name: krishihaat-api
     runtime: node
     autoDeploy: false
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -15,7 +15,7 @@ services:
         sync: false
       - key: SERVER_URL
         sync: false
-      - key: TRUST_PROXY_HOPS
+      - key: API_PROXY_SHARED_SECRET
         sync: false
       - key: BETTER_AUTH_SECRET
         sync: false
@@ -36,6 +36,4 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        sync: false
-      - key: SEED_PASSWORD
         sync: false

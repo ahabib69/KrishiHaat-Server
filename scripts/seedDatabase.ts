@@ -35,7 +35,7 @@ const seedAccounts = async (password: string) => {
       },
     });
 
-    // The admin role and operator verification can only be given here, directly in the database
+    // The development seed assigns its demo admin/operator roles here, after BetterAuth creates each account.
     await User.updateOne(
       { email: account.email },
       { role: account.role, isVerified: account.isVerified, address: account.address },

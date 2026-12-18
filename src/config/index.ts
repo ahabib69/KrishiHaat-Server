@@ -3,16 +3,27 @@ import path from 'path';
 
 dotenv.config({ path: path.join(process.cwd(), '.env'), quiet: true });
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+
 // The server cannot work without these, so stop early with a clear message
 const requiredVariables = ['MONGODB_URI', 'BETTER_AUTH_SECRET', 'JWT_SECRET'];
+
+if (nodeEnv === 'production') {
+  requiredVariables.push('API_PROXY_SHARED_SECRET');
+}
+
 const missingVariables = requiredVariables.filter((name) => !process.env[name]);
 
 if (missingVariables.length > 0) {
-  throw new Error(`Missing environment variables: ${missingVariables.join(', ')}. Add them to the server .env file.`);
+  throw new Error(`Missing environment variables: ${missingVariables.join(', ')}. Add them to the server environment.`);
+}
+
+if (nodeEnv === 'production' && Buffer.byteLength((process.env.API_PROXY_SHARED_SECRET || '').trim()) < 32) {
+  throw new Error('API_PROXY_SHARED_SECRET must be at least 32 bytes in production.');
 }
 
 const config = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   port: Number(process.env.PORT) || 5000,
   mongodbUri: process.env.MONGODB_URI as string,
   // CLIENT_URL can hold several origins separated by commas (e.g. localhost + the deployed site).
@@ -32,9 +43,8 @@ const config = {
   // Only for previews that show the site inside an iframe on another domain
   crossSiteCookies: process.env.AUTH_CROSS_SITE_COOKIES === 'true',
 
-  // How many reverse proxies (hosting load balancer, Next.js proxy) sit in front of this server.
-  // Express needs it to find the visitor's real IP, which the login rate limit is based on.
-  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS) || 0,
+  // Shared only with the Vercel server-side API proxy; never sent to the browser.
+  apiProxySharedSecret: (process.env.API_PROXY_SHARED_SECRET || '').trim(),
 
   // Public address of this server. SSLCommerz sends the buyer back to it after a payment.
   serverUrl: (process.env.SERVER_URL || 'http://localhost:5000').replace(/\/$/, ''),

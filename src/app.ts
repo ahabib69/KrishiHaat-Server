@@ -6,33 +6,27 @@ import mongoose from 'mongoose';
 import config from './config';
 import { auth } from './config/auth';
 import globalErrorHandler from './middlewares/globalErrorHandler';
+import { createApiProxyGuard } from './middlewares/apiProxyGuard';
 import notFound from './middlewares/notFound';
 import router from './routes';
 
 const app: Application = express();
 
-// Makes req.ip the visitor's address instead of the address of the proxy in front of us
-app.set('trust proxy', config.trustProxyHops);
+// Never trust forwarded headers globally. A Vercel-supplied client IP is used only after
+// the API proxy guard validates the shared Vercel-to-Render secret; direct requests use the socket peer.
+app.set('trust proxy', false);
 
 // Standard security headers on every answer (no content sniffing, no framing, https only once it
 // was used) and no "X-Powered-By: Express" header
 app.use(helmet());
+app.use(createApiProxyGuard(config));
 
 // Only the KrishiHaat frontend is allowed to call this API from a browser
 app.use(cors({ origin: config.clientUrls, credentials: true }));
 
 // BetterAuth handles every /api/auth/* request (sign-up, sign-in, sign-out, session, Google callback).
 // It reads the request body by itself, so it must be mounted before express.json().
-app.all(
-  '/api/auth/{*any}',
-  (req, _res, next) => {
-    // BetterAuth limits login attempts per IP. We hand it the IP that Express worked out,
-    // overwriting anything the browser may have put in this header.
-    req.headers['x-client-ip'] = req.ip;
-    next();
-  },
-  toNodeHandler(auth),
-);
+app.all('/api/auth/{*any}', toNodeHandler(auth));
 
 app.use(express.json());
 

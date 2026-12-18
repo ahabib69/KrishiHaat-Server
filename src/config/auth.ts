@@ -19,7 +19,7 @@ const validateBody = (schema: ZodType, body: unknown) => {
   }
 };
 
-export const auth = betterAuth({
+const createAuth = (autoSignIn: boolean) => betterAuth({
   secret: config.betterAuthSecret,
 
   // The browser reaches these routes through the Next.js /api proxy, so the public
@@ -33,6 +33,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 6,
+    autoSignIn,
   },
 
   // Google login switches on as soon as both credentials are in .env
@@ -88,7 +89,8 @@ export const auth = betterAuth({
   },
 
   advanced: {
-    // Set in app.ts from req.ip, used by BetterAuth's built-in rate limit (active in production)
+    // app.ts overwrites this only after validating the Vercel-to-Render proxy secret.
+    // Direct Render requests use the socket peer, never forwarded headers.
     ipAddress: { ipAddressHeaders: ['x-client-ip'] },
 
     // Normal deployments keep BetterAuth's defaults (SameSite=Lax, Secure on https).
@@ -98,3 +100,7 @@ export const auth = betterAuth({
       : undefined,
   },
 });
+
+export const auth = createAuth(true);
+// The first-admin CLI uses the same BetterAuth adapter and hooks without creating an auto-login session.
+export const createBootstrapAuth = () => createAuth(false);

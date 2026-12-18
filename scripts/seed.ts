@@ -6,18 +6,20 @@ import { authMongoClient } from '../src/config/auth';
 import connectDB from '../src/config/db';
 import { seedUsers } from './seedData';
 import { seedDatabase } from './seedDatabase';
+import { getDevelopmentSeedPassword } from './seedPolicy';
 
 // Password for the demo accounts on a developer's machine. It is not a secret:
 // it only exists so that everyone on the project can log in to local demo data.
 const DEVELOPMENT_PASSWORD = 'KrishiHaat123';
 
 const runSeed = async () => {
-  const password = process.env.SEED_PASSWORD || DEVELOPMENT_PASSWORD;
-
-  // A real deployment must choose its own password instead of the well-known development one
-  if (config.nodeEnv === 'production' && !process.env.SEED_PASSWORD) {
-    throw new Error('Set SEED_PASSWORD before seeding a production database');
-  }
+  const password = getDevelopmentSeedPassword(
+    config.nodeEnv,
+    config.mongodbUri,
+    process.env.ALLOW_REMOTE_DEMO_SEED,
+    process.env.SEED_PASSWORD,
+    DEVELOPMENT_PASSWORD,
+  );
 
   await connectDB();
   const counts = await seedDatabase(password);
