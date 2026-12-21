@@ -902,7 +902,8 @@ describe('POST /api/ai/chat - when Gemini cannot answer', () => {
       expect(JSON.stringify(response.headers)).not.toContain(TEST_GEMINI_KEY);
     }
 
-    // Quota (429) and server (500) failures each retry twice after the first attempt.\n    expect(fakeGemini.requests).toHaveLength(problems.length + 4);
+    // Quota (429) and server (500) failures each retry twice after the first attempt.
+    expect(fakeGemini.requests).toHaveLength(problems.length + 4);
     expect(vi.mocked(console.error).mock.calls.length).toBeGreaterThanOrEqual(6);
     expect(loggedText()).not.toContain(TEST_GEMINI_KEY);
   });
