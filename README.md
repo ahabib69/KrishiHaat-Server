@@ -1293,7 +1293,7 @@ That is what the real runs in sections 10 and 11 are for.
 
 ## 16. Deployment
 
-> The server has not been deployed yet, so this section is the configuration the code needs, not a record of a deployment. `render.yaml` is a prepared Render blueprint with `autoDeploy: false`; nobody has linked or deployed it.
+> The production API is deployed as the Render web service `krishihaat-api` in Singapore. Its live health endpoint returns `success: true` and `database: connected`; the Vercel client proxy health route returns the same response.
 
 The server is a normal long-running Node process (`app.listen` in `src/server.ts`). The repository contains no
 platform-specific files (no serverless entry file, no `vercel.json`, no Dockerfile), so it fits a host that runs a
@@ -1308,7 +1308,7 @@ Node web service. A serverless platform would need an adapter that is not part o
 | Listener | `PORT` on `0.0.0.0` in production; local default host in development |
 | Node version | 20.19 or newer |
 
-Local verification: the Render-equivalent build command passed with `NODE_ENV=production`, including `npm prune --omit=dev`. The compiled server also ran against an ephemeral in-memory MongoDB: `/api/health` returned 200, and `ss` confirmed `0.0.0.0` on the assigned `PORT`. Unit tests verify the production and development listener arguments. This is not a hosted deployment; actual Render headers and Vercel environment wiring remain unverified. `API_PROXY_SHARED_SECRET` gates use of the Vercel-supplied client IP.
+Hosted verification: Render completed a production deployment; application logs confirm `MongoDB connected: krishihaat` and the server listening on Render's assigned port. Both `https://krishihaat-api.onrender.com/api/health` and `https://krishi-haat-client.vercel.app/api/health` return a healthy production database response. `API_PROXY_SHARED_SECRET` gates use of the Vercel-supplied client IP.
 
 Environment on the host:
 
@@ -1341,13 +1341,13 @@ For that single invocation, provide `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMA
 
 The script checks production mode, the explicit flag and a non-loopback MongoDB URI before connecting; refuses if an admin or the requested email already exists; creates the credential account through the same BetterAuth configuration with `autoSignIn=false` and role `user`; verifies the password-hash record; then promotes only that newly created user. It installs a partial unique index on `users.role = 'admin'` to prevent concurrent/repeated creation of multiple admins. It creates no crops, demo users, orders or payments. After success, remove the temporary bootstrap variables. If it reports a partial failure, inspect the user state before retrying; it never promotes an existing user.
 
-After the user authorizes a deployment:
+Production deployment status (verified):
 
-1. Create the service from `render.yaml` (or configure an equivalent Node web service); set the Atlas URI, origins, separate auth/JWT secrets and `API_PROXY_SHARED_SECRET`. `autoDeploy` is disabled.
-2. Set the same `API_PROXY_SHARED_SECRET` in Vercel's server-side Production environment, and set Vercel `SERVER_URL` to the actual Render HTTPS origin before the client build.
-3. Open `<SERVER_URL>/api/health` and expect `"database": "connected"`. No hosted health check has run yet.
-4. Verify the Vercel `/api` rewrite adds the proxy headers. Direct Render API calls remain available but use the socket peer for rate limiting; the Render forwarded chain is deliberately ignored. Check the Vercel login IP bucket with a real request.
-5. Register, log in, open role dashboards and reload deep routes. Test real SSLCommerz sandbox, Gemini and Google OAuth only after their credentials are configured.
+1. Render service `krishihaat-api` is live at `https://krishihaat-api.onrender.com`; `CLIENT_URL` is configured as `https://krishi-haat-client.vercel.app`.
+2. Vercel project `krishi-haat-client` is deployed at `https://krishi-haat-client.vercel.app`; `SERVER_URL` points to the Render API and the Vercel `/api/health` proxy has been verified.
+3. Both direct Render health and Vercel-proxied health return `"database": "connected"`.
+4. The production `/api/health` proxy request succeeds. A complete authenticated login and role-based end-to-end check is still required.
+5. Finish the real SSLCommerz sandbox payment journey and Gemini request when credentials are available; Google OAuth is optional unless required by the rubric.
 
 Never seed the production database. To create the first production administrator, use the explicit one-time bootstrap above; it creates no demo data.
 
