@@ -56,22 +56,44 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
   };
 
   let response: Response;
-  let result: TGeminiResponse;
+  let result: TGeminiResponse = {};
+  const maxAttempts = 3;
 
-  try {
-    response = await fetch(`${GEMINI_URL}/${config.gemini.model}:generateContent`, {
-      method: 'POST',
-      // The key goes in a header, not in the URL, so it can never end up in an error message or a log
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-    });
+  // Retry only transient quota/server failures and explicit aborts. Invalid credentials,
+  // invalid models, network errors and other 4xx responses fail immediately.
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      response = await fetch(`${GEMINI_URL}/${config.gemini.model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const errorName = (error as Error)?.name;
+      const isAbort = errorName === 'AbortError' || errorName === 'TimeoutError';
+      if (!isAbort || attempt === maxAttempts - 1) {
+        console.error('Gemini: request aborted or failed:', isAbort ? errorName : 'non-retryable transport error');
+        throw new AppError(502, NO_ANSWER);
+      }
+      const delayMs = 300 * 2 ** attempt + Math.floor(Math.random() * 250);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      continue;
+    }
 
-    // An error page from a proxy in between may not be JSON. The status code still says what happened.
-    result = await response.json().catch(() => ({}));
-  } catch (error) {
-    console.error('Gemini: could not get an answer:', (error as Error).message);
-    throw new AppError(502, NO_ANSWER);
+    if (response.ok) {
+      result = await response.json().catch(() => ({}));
+      break;
+    }
+
+    const retryable = response.status === 429 || response.status >= 500;
+    if (!retryable || attempt === maxAttempts - 1) {
+      result = await response.json().catch(() => ({}));
+      break;
+    }
+
+    const delayMs = 300 * 2 ** attempt + Math.floor(Math.random() * 250);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
 
   if (!response.ok) {
