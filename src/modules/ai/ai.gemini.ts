@@ -73,7 +73,7 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
       const errorName = (error as Error)?.name;
       const isAbort = errorName === 'AbortError' || errorName === 'TimeoutError';
       if (!isAbort || attempt === maxAttempts - 1) {
-        console.error('Gemini: request aborted or failed:', isAbort ? errorName : 'non-retryable transport error');
+        console.error(errorName === 'TimeoutError' ? 'Gemini: request aborted due to timeout' : 'Gemini: request aborted');
         throw new AppError(502, NO_ANSWER);
       }
       const delayMs = 300 * 2 ** attempt + Math.floor(Math.random() * 250);
