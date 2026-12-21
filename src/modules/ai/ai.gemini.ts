@@ -55,7 +55,7 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
     generationConfig: { temperature: 0.3 },
   };
 
-  let response: Response;
+  let response: Response | undefined;
   let result: TGeminiResponse = {};
   const maxAttempts = 3;
 
@@ -94,6 +94,10 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
 
     const delayMs = 300 * 2 ** attempt + Math.floor(Math.random() * 250);
     await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  if (!response) {
+    throw new AppError(502, NO_ANSWER);
   }
 
   if (!response.ok) {
