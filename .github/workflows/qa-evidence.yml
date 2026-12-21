@@ -13,9 +13,6 @@ permissions:
 jobs:
   backend-gates:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,6 +25,7 @@ jobs:
           mkdir -p artifacts/qa-evidence
           log="artifacts/qa-evidence/build-test.log"
           : > "$log"
+          failed=0
           run_gate() {
             name="$1"; shift
             start=$(date +%s)
@@ -47,14 +45,21 @@ jobs:
                 /tmp/qa-gate-output.txt
               echo
             } >> "$log"
-            return "$code"
+            if [ "$code" -ne 0 ]; then failed=1; fi
           }
           set -e
-          npm ci
-          run_gate "typecheck" npm run typecheck || true
-          run_gate "build" npm run build || true
-          run_gate "test" npm test || true
+          run_gate "npm ci" npm ci
+          if [ -d node_modules ]; then
+            run_gate "typecheck" npm run typecheck
+            run_gate "build" npm run build
+            run_gate "test" npm test
+          else
+            echo "GATES_SKIPPED: npm ci failed; dependencies unavailable." >> "$log"
+            failed=1
+          fi
+          printf 'overall_exit_code: %s\n' "$failed" >> "$log"
           echo "Evidence generated at $(date -u +%FT%TZ)" > artifacts/qa-evidence/README.txt
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
