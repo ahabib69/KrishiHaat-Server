@@ -30,17 +30,17 @@ This repository is the backend only. The Next.js frontend lives in its own repos
 
 ## 1. What is verified and what is not
 
-The application has local test coverage, but several external integrations and hosted behavior remain unverified. Automated tests use stand-ins for SSLCommerz and Gemini; Atlas and Google OAuth have not been connected. This table separates local evidence from real-service verification.
+The application has automated local test coverage and is deployed to Render. The public health endpoint and Vercel API proxy were checked on 2026-12-22. Automated payment tests use an SSLCommerz stand-in and an ephemeral MongoMemoryServer database; a real provider-delivered Sandbox IPN has intentionally not been sent to Production.
 
 | Part | How it was tested | Tested against the real service? |
 | --- | --- | --- |
 | Express API, validation, roles, ownership | 454 automated tests in 20 files + local health/API requests | Yes, nothing external is involved |
-| MongoDB | Real MongoDB: a local replica set (`npm run db:local`) in development, an in-memory MongoDB in the tests | **MongoDB Atlas has not been used yet** (no Atlas connection string was provided) |
-| Email and password login (BetterAuth) | Automated tests + manual login in the browser | Yes, BetterAuth runs inside this server |
+| MongoDB | Tests run on an ephemeral MongoMemoryServer database named krishihaat_test; the deployed API reports its Production database connected | Production Atlas connection is live; the test suite does not use Production DB |
+| Email and password login (BetterAuth) | BetterAuth routes are mounted in this API; public login/register pages render in the live browser smoke test | A newly created live account sign-in was not part of this smoke test |
 | Google login | The code switches it on when both Google credentials are set | **No.** There are no Google OAuth credentials yet, so the Google flow has never been run |
-| SSLCommerz payments | Automated tests against `tests/fakeSslcommerz.ts`, a stand-in that follows the documented request and response fields | **No.** No real sandbox payment has been made. There are no sandbox store credentials yet |
-| Gemini Harvest Assistant | Automated tests against `tests/fakeGemini.ts`, a stand-in that follows the documented `generateContent` request and response | **No.** No real answer has been received. There is no API key yet. One real request was sent with a made-up key: Google refused it and the server answered 503 as designed |
-| Deployment | - | **No.** The server has not been deployed yet |
+| SSLCommerz payments | Automated tests against tests/fakeSslcommerz.ts, including callback/IPN/idempotency and stock-deduction coverage on krishihaat_test | No live provider-delivered Sandbox IPN was run. Existing Sandbox configuration is present on the hosted service, but no checkout was attempted because the Production callback path can mutate live Order and Batch records |
+| Gemini Harvest Assistant | Automated tests against tests/fakeGemini.ts | A successful real Gemini response was not verified as part of this release smoke test |
+| Deployment | Render production deployment, live health endpoint and Vercel /api/health proxy | Yes. Live health returned HTTP 200 with the database connected on 2026-12-22 |
 
 What still has to happen before the two integrations count as finished is written in
 [section 10](#10-sslcommerz-sandbox-setup-and-real-testing) and [section 11](#11-harvest-assistant-gemini).
@@ -974,10 +974,10 @@ Good to know:
 
 ## 10. SSLCommerz sandbox setup and real testing
 
-> **Status: not verified with the real sandbox.** No sandbox store credentials have been added to this project,
-> so no real payment session has been opened and no real callback has been received. Everything in section 9 is
-> covered by automated tests that replace the two SSLCommerz endpoints with `tests/fakeSslcommerz.ts`.
-> The steps below are the test plan that still has to be carried out.
+> Status as of 2026-12-22: no real Sandbox checkout or provider-delivered IPN was run. The existing Sandbox store is configured on the hosted API, but a live callback to the only available Production backend could mutate Production Order and Batch.availableKg records.
+> To keep Production data safe, provider testing is deferred until an isolated staging database and publicly reachable staging callback are available.
+> Automated payment/IPN/idempotency/stock tests pass using tests/fakeSslcommerz.ts and ephemeral MongoMemoryServer database krishihaat_test; these are not proof of a real provider transaction.
+
 
 What the code calls (`modules/payment/payment.gateway.ts`):
 
@@ -991,18 +991,18 @@ Each call gives up after 15 seconds. The currency is always `BDT`.
 
 ### Set up
 
-1. Create a free sandbox store at <https://developer.sslcommerz.com/registration/>. The store ID and password arrive by email.
-2. Put them in `.env` and restart the server:
+1. Use the existing merchant Sandbox store; do not register another store or expose its password in source control.
+2. Configure credentials only in a private environment variable store for an isolated staging backend. Do not point Sandbox IPN at the Production API/database.
+3. Use a disposable staging database and staging-only batch. Never run npm run seed or a Sandbox checkout against Production.
+   Keep the merchant credentials only in protected environment variables; never commit them.
 
-   ```dotenv
-   SSLC_STORE_ID=<your-sandbox-store-id>
-   SSLC_STORE_PASSWD=<your-sandbox-store-password>
-   SSLC_IS_LIVE=false
-   SERVER_URL=http://localhost:5000
-   CLIENT_URL=http://localhost:3000
-   ```
 
-3. Make sure the database has an open batch (`npm run seed`) and the frontend is running.
+
+
+
+
+
+
 
 ### Test plan
 
@@ -1293,7 +1293,7 @@ That is what the real runs in sections 10 and 11 are for.
 
 ## 16. Deployment
 
-> The production API is deployed as the Render web service `krishihaat-api` in Singapore. Its live health endpoint returns `success: true` and `database: connected`; the Vercel client proxy health route returns the same response.
+> The Production API is deployed as the Render web service krishihaat-api. Live API health and the Vercel proxy health both returned HTTP 200 with the database connected on 2026-12-22.
 
 The server is a normal long-running Node process (`app.listen` in `src/server.ts`). The repository contains no
 platform-specific files (no serverless entry file, no `vercel.json`, no Dockerfile), so it fits a host that runs a
