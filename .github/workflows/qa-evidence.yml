@@ -1,0 +1,69 @@
+name: QA Evidence Gates
+
+on:
+  push:
+    branches: [main, "qa/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Run backend gates and capture sanitized evidence
+        shell: bash
+        run: |
+          mkdir -p artifacts/qa-evidence
+          log="artifacts/qa-evidence/build-test.log"
+          : > "$log"
+          failed=0
+          run_gate() {
+            name="$1"; shift
+            start=$(date +%s)
+            set +e
+            "$@" > /tmp/qa-gate-output.txt 2>&1
+            code=$?
+            set -e
+            duration=$(($(date +%s)-start))
+            {
+              echo "===== $name ====="
+              echo "command: $*"
+              echo "exit_code: $code"
+              echo "duration_seconds: $duration"
+              sed -E \
+                -e 's/(GEMINI_API_KEY|SSLC_STORE_ID|SSLC_STORE_PASSWD|JWT_SECRET|BETTER_AUTH_SECRET|API_PROXY_SHARED_SECRET)([=:][[:space:]]*)[^[:space:]]+/\1\2[REDACTED]/g' \
+                -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/-]+=*/\1[REDACTED]/g' \
+                /tmp/qa-gate-output.txt
+              echo
+            } >> "$log"
+            if [ "$code" -ne 0 ]; then failed=1; fi
+          }
+          set -e
+          run_gate "npm ci" npm ci
+          if [ -d node_modules ]; then
+            run_gate "typecheck" npm run typecheck
+            run_gate "build" npm run build
+            run_gate "test" npm test
+          else
+            echo "GATES_SKIPPED: npm ci failed; dependencies unavailable." >> "$log"
+            failed=1
+          fi
+          printf 'overall_exit_code: %s\n' "$failed" >> "$log"
+          echo "Evidence generated at $(date -u +%FT%TZ)" > artifacts/qa-evidence/README.txt
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: krishihaat-backend-qa-evidence
+          path: artifacts/qa-evidence/
+          if-no-files-found: warn
+          retention-days: 14
