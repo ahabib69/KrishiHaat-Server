@@ -7,9 +7,14 @@ import AppError from '../../utils/AppError';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-// Stop waiting for Gemini after 20 seconds instead of keeping the user's request open.
-// The Next.js proxy in front of this server gives up after 30 seconds, so our own friendly error must come first.
-const GEMINI_TIMEOUT_MS = 20000;
+// The Next.js proxy in front of this server gives up after 30 seconds. All attempts together must
+// finish before that, so one attempt gets 12 seconds and all of them together get 25 seconds.
+const GEMINI_TIMEOUT_MS = 12000;
+const GEMINI_TOTAL_MS = 25000;
+const MIN_ATTEMPT_MS = 3000;
+
+// A slow, busy or out-of-quota main model is retried with this lighter, faster one
+const FALLBACK_MODEL = 'gemini-flash-lite-latest';
 
 const NOT_AVAILABLE = 'The Harvest Assistant is not available right now. Please try again later.';
 const TOO_MANY_QUESTIONS =
@@ -58,21 +63,25 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
   let response: Response | undefined;
   let result: TGeminiResponse = {};
   const maxAttempts = 3;
+  const deadline = Date.now() + GEMINI_TOTAL_MS;
+  const timeLeft = () => deadline - Date.now();
 
   // Retry only transient quota/server failures and explicit aborts. Invalid credentials,
   // invalid models, network errors and other 4xx responses fail immediately.
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const model = attempt === 0 ? config.gemini.model : FALLBACK_MODEL;
+
     try {
-      response = await fetch(`${GEMINI_URL}/${config.gemini.model}:generateContent`, {
+      response = await fetch(`${GEMINI_URL}/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.min(GEMINI_TIMEOUT_MS, timeLeft())),
       });
     } catch (error) {
       const errorName = (error as Error)?.name;
       const isAbort = errorName === 'AbortError' || errorName === 'TimeoutError';
-      if (!isAbort || attempt === maxAttempts - 1) {
+      if (!isAbort || attempt === maxAttempts - 1 || timeLeft() < MIN_ATTEMPT_MS) {
         console.error(errorName === 'TimeoutError' ? 'Gemini: request aborted due to timeout' : 'Gemini: request aborted');
         throw new AppError(502, NO_ANSWER);
       }
@@ -87,7 +96,7 @@ const generateAnswer = async (systemInstruction: string, messages: TChatMessage[
     }
 
     const retryable = response.status === 429 || response.status >= 500;
-    if (!retryable || attempt === maxAttempts - 1) {
+    if (!retryable || attempt === maxAttempts - 1 || timeLeft() < MIN_ATTEMPT_MS) {
       result = await response.json().catch(() => ({}));
       break;
     }
